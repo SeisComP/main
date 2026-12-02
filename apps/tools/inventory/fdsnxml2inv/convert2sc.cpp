@@ -68,10 +68,8 @@ namespace Seiscomp {
 
 namespace {
 
-#define UNDEFINED   ""
 #define VOLTAGE     "V"
 #define AMPERE      "A"
-#define DIGITAL     "COUNTS"
 
 typedef pair<double, double> Location;
 typedef pair<Location, double> LocationElevation;

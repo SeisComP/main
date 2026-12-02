@@ -58,16 +58,8 @@
 using namespace std;
 
 
-#define UNDEFINED   ""
-#define ACCEL1      "M/S**2"
-#define ACCEL2      "M/S2"
-#define VELOCITY    "M/S"
-#define DISPLACE    "M"
-#define CURRENT     "V"
+#define VOLTAGE     "V"
 #define DIGITAL     "COUNTS"
-#define TEMPERATURE "C"
-#define PRESSURE    "PA"
-
 #define NO_DESC     ""
 
 
@@ -1335,23 +1327,23 @@ bool Convert2FDSNStaXML::process(FDSNXML::Channel *sx_chan,
 
 				const DataModel::ResponsePAZ *paz = findPAZ(filters[i]);
 				if ( paz != NULL )
-					sx_stage = convert(paz, CURRENT, NO_DESC, CURRENT);
+					sx_stage = convert(paz, VOLTAGE, NO_DESC, VOLTAGE);
 				else {
 					const DataModel::ResponseFAP *fap = findFAP(filters[i]);
 					if ( fap != NULL )
-						sx_stage = convert(fap, CURRENT, NO_DESC, CURRENT);
+						sx_stage = convert(fap, VOLTAGE, NO_DESC, VOLTAGE);
 					else {
 						const DataModel::ResponsePolynomial *poly = findPoly(filters[i]);
 						if ( poly != NULL )
-							sx_stage = convert(poly, CURRENT, NO_DESC, CURRENT);
+							sx_stage = convert(poly, VOLTAGE, NO_DESC, VOLTAGE);
 						else {
 							const DataModel::ResponseFIR *fir = findFIR(filters[i]);
 							if ( fir != NULL )
-								sx_stage = convert(fir, CURRENT, NO_DESC, CURRENT);
+								sx_stage = convert(fir, VOLTAGE, NO_DESC, VOLTAGE);
 							else {
 								const DataModel::ResponseIIR *iir = findIIR(filters[i]);
 								if ( iir != NULL )
-									sx_stage = convert(iir, CURRENT, NO_DESC, CURRENT);
+									sx_stage = convert(iir, VOLTAGE, NO_DESC, VOLTAGE);
 								else {
 									SEISCOMP_WARNING("Response not found in inventory: %s",
 									                 filters[i].c_str());
@@ -1383,7 +1375,7 @@ bool Convert2FDSNStaXML::process(FDSNXML::Channel *sx_chan,
 
 	sx_stage->setCoefficients(FDSNXML::Coefficients());
 	FDSNXML::Coefficients &coeff0 = sx_stage->coefficients();
-	coeff0.setInputUnits(FDSNXML::UnitsType(CURRENT));
+	coeff0.setInputUnits(FDSNXML::UnitsType(VOLTAGE));
 	coeff0.setOutputUnits(FDSNXML::UnitsType(DIGITAL));
 	coeff0.setCfTransferFunctionType(FDSNXML::CFTFT_DIGITAL);
 
@@ -1515,7 +1507,7 @@ bool Convert2FDSNStaXML::process(FDSNXML::Channel *sx_chan,
 				return false;
 
 			// Insert ResponseList response
-			sx_stage = convert(fap, unit, unitDescription, CURRENT);
+			sx_stage = convert(fap, unit, unitDescription, VOLTAGE);
 			FDSNXML::CounterType cnt;
 			cnt.setValue(resp->stageCount()+1);
 			sx_stage->setNumber(cnt);
@@ -1523,7 +1515,7 @@ bool Convert2FDSNStaXML::process(FDSNXML::Channel *sx_chan,
 		}
 		else {
 			// Insert ResponseList response
-			sx_stage = convert(poly, unit, unitDescription, CURRENT);
+			sx_stage = convert(poly, unit, unitDescription, VOLTAGE);
 
 			// Set lower and upper frequency bound
 			FDSNXML::FrequencyType freq;
@@ -1554,7 +1546,7 @@ bool Convert2FDSNStaXML::process(FDSNXML::Channel *sx_chan,
 	}
 	else {
 		// Insert PAZ response
-		sx_stage = convert(paz, unit, unitDescription, CURRENT);
+		sx_stage = convert(paz, unit, unitDescription, VOLTAGE);
 		FDSNXML::CounterType cnt;
 		cnt.setValue(resp->stageCount()+1);
 		sx_stage->setNumber(cnt);
