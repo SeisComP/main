@@ -438,7 +438,7 @@ class FDSNWS(seiscomp.client.Application):
             "https://geofon.gfz.de/eas2",
             "https://login.earthscope.org/",
         ]
-        self._jwtAudience = ["eas", "fdsn"]
+        self._jwtAudience = ["urn:fdsn:ws"]
         self._jwtAlgorithms = ["RS256"]
         self._jwtUpdateMin = 300
         self._jwtUpdateMax = 86400
