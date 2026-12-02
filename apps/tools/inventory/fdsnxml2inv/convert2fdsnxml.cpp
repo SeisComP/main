@@ -59,7 +59,7 @@ using namespace std;
 
 
 #define VOLTAGE     "V"
-#define DIGITAL     "COUNTS"
+#define DIGITAL     "count"
 #define NO_DESC     ""
 
 
