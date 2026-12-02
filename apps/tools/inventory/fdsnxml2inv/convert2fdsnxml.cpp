@@ -1131,6 +1131,7 @@ bool Convert2FDSNStaXML::process(FDSNXML::Station *sx_sta,
 		}
 
 		sensitivity.setInputUnits(inputUnits);
+		sensitivity.setOutputUnits(FDSNXML::UnitsType(DIGITAL, NO_DESC));
 		resp.setInstrumentSensitivity(sensitivity);
 	}
 	catch ( Core::GeneralException &exc ) {
