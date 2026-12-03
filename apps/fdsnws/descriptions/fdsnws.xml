@@ -341,7 +341,7 @@
 					List of issuer URLs.
 					</description>
 				</parameter>
-				<parameter name="audience" type="list:string" default="eas,fdsn">
+				<parameter name="audience" type="list:string" default="urn:fdsn:ws">
 					<description>
 					List of valid audience.
 					</description>
