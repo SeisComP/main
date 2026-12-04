@@ -107,7 +107,7 @@
               <Description>VELOCITY</Description>
             </InputUnits>
             <OutputUnits>
-              <Name>COUNTS</Name>
+              <Name>count</Name>
             </OutputUnits>
           </InstrumentSensitivity>
           <Stage number="1">
@@ -158,7 +158,7 @@
                 <Name>V</Name>
               </InputUnits>
               <OutputUnits>
-                <Name>COUNTS</Name>
+                <Name>count</Name>
               </OutputUnits>
               <CfTransferFunctionType>DIGITAL</CfTransferFunctionType>
             </Coefficients>
@@ -177,10 +177,10 @@
           <Stage number="3">
             <FIR resourceId="ResponseFIR/20220923132824.306868.9" name="ResponseFIR/20220923132824.306868.9">
               <InputUnits>
-                <Name>COUNTS</Name>
+                <Name>count</Name>
               </InputUnits>
               <OutputUnits>
-                <Name>COUNTS</Name>
+                <Name>count</Name>
               </OutputUnits>
               <Symmetry>EVEN</Symmetry>
               <NumeratorCoefficient>3.051757812e-05</NumeratorCoefficient>
@@ -217,10 +217,10 @@
           <Stage number="4">
             <FIR resourceId="ResponseFIR/20220923132824.30706.10" name="ResponseFIR/20220923132824.30706.10">
               <InputUnits>
-                <Name>COUNTS</Name>
+                <Name>count</Name>
               </InputUnits>
               <OutputUnits>
-                <Name>COUNTS</Name>
+                <Name>count</Name>
               </OutputUnits>
               <Symmetry>EVEN</Symmetry>
               <NumeratorCoefficient>0.03125</NumeratorCoefficient>
@@ -242,10 +242,10 @@
           <Stage number="5">
             <FIR resourceId="ResponseFIR/20220923132824.307133.11" name="ResponseFIR/20220923132824.307133.11">
               <InputUnits>
-                <Name>COUNTS</Name>
+                <Name>count</Name>
               </InputUnits>
               <OutputUnits>
-                <Name>COUNTS</Name>
+                <Name>count</Name>
               </OutputUnits>
               <Symmetry>ODD</Symmetry>
               <NumeratorCoefficient>0.015625</NumeratorCoefficient>
@@ -268,10 +268,10 @@
           <Stage number="6">
             <FIR resourceId="ResponseFIR/20220923132824.307184.12" name="ResponseFIR/20220923132824.307184.12">
               <InputUnits>
-                <Name>COUNTS</Name>
+                <Name>count</Name>
               </InputUnits>
               <OutputUnits>
-                <Name>COUNTS</Name>
+                <Name>count</Name>
               </OutputUnits>
               <Symmetry>ODD</Symmetry>
               <NumeratorCoefficient>0.0016</NumeratorCoefficient>
@@ -299,10 +299,10 @@
           <Stage number="7">
             <FIR resourceId="ResponseFIR/20220923132824.30706.10" name="ResponseFIR/20220923132824.30706.10">
               <InputUnits>
-                <Name>COUNTS</Name>
+                <Name>count</Name>
               </InputUnits>
               <OutputUnits>
-                <Name>COUNTS</Name>
+                <Name>count</Name>
               </OutputUnits>
               <Symmetry>EVEN</Symmetry>
               <NumeratorCoefficient>0.03125</NumeratorCoefficient>
@@ -324,10 +324,10 @@
           <Stage number="8">
             <FIR resourceId="ResponseFIR/20220923132824.307133.11" name="ResponseFIR/20220923132824.307133.11">
               <InputUnits>
-                <Name>COUNTS</Name>
+                <Name>count</Name>
               </InputUnits>
               <OutputUnits>
-                <Name>COUNTS</Name>
+                <Name>count</Name>
               </OutputUnits>
               <Symmetry>ODD</Symmetry>
               <NumeratorCoefficient>0.015625</NumeratorCoefficient>
@@ -350,10 +350,10 @@
           <Stage number="9">
             <FIR resourceId="ResponseFIR/20220923132824.307381.15" name="ResponseFIR/20220923132824.307381.15">
               <InputUnits>
-                <Name>COUNTS</Name>
+                <Name>count</Name>
               </InputUnits>
               <OutputUnits>
-                <Name>COUNTS</Name>
+                <Name>count</Name>
               </OutputUnits>
               <Symmetry>EVEN</Symmetry>
               <NumeratorCoefficient>1.42825126e-05</NumeratorCoefficient>
@@ -396,10 +396,10 @@
           <Stage number="10">
             <FIR resourceId="ResponseFIR/20220923132824.307444.16" name="ResponseFIR/20220923132824.307444.16">
               <InputUnits>
-                <Name>COUNTS</Name>
+                <Name>count</Name>
               </InputUnits>
               <OutputUnits>
-                <Name>COUNTS</Name>
+                <Name>count</Name>
               </OutputUnits>
               <Symmetry>EVEN</Symmetry>
               <NumeratorCoefficient>-3.417523133e-06</NumeratorCoefficient>
