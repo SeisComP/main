@@ -7,13 +7,16 @@
 		</description>
 		<configuration>
 			<parameter name="eventIDPrefix" type="string">
-				<description>Prefix for all Event IDs</description>
+				<description>
+				Prefix for all Event IDs. The parameter can be unset and some constant
+				string may be directly added to IDs in &quot;eventIDPattern&quot;.
+				</description>
 			</parameter>
 			<parameter name="eventIDPattern" type="string" default="%p%Y%04c">
 				<description>
 					Defines the pattern to generate an event ID.
 
-					%p : prefix
+					%p : prefix configured by &quot;eventIDPrefix&quot;
 
 					%Y : year
 
@@ -472,57 +475,60 @@
 			</group>
 			<group name="eventIDSync">
 				<description>
-				Parameters controlling the synchronization of event IDs between several
-				distributed :program:`scevent` instances deployed for redundancy. One
-				instance is designated the main instance and allocates event IDs on
-				behalf of all the secondary instances; each secondary instance asks the
-				main instance via its REST API before creating a new event so that all
-				instances converge on the same ID for the same earthquake.
+				Parameters controlling the synchronization of event IDs between a main
+				and multiple secondary scevent instances, e.g., deployed for redundancy.
 
-				When :confval:`eventIDSync.main` is empty this instance acts as a main
-				instance (or as a standalone instance if no secondary instance ever
-				connects). When set, it acts as a secondary instance. See
-				:ref:`scevent-eventid-sync` in the documentation for the full mechanism,
-				including the /api/1/try-to-associate?allocate endpoint used internally
-				for the handshake and the /api/1/allocate endpoint used for the
-				split-origin and forced new-event commands.
+				The main scevent instance, defined by empty configuration of
+				&quot;eventIDSync.main&quot;, allocates event IDs on behalf of all
+				secondary instances. Configuration required for main:
+				&quot;restAPI&quot;, &quot;eventIDSync.cacheRetention&quot;. Optionally
+				configure &quot;eventIDSync.db&quot;,
+				&quot;eventIDSync.databaseRetention&quot;.
+
+				Each secondary instance queries the event ID from main's REST API before
+				creating a new event object such that all scevent instances converge to
+				the same ID for the same seismic event. If the main instance cannot be
+				reached within &quot;eventIDSync.mainTimeout&quot; seconds, the
+				secondary instance falls back to local event ID allocation.
+				Configuration required for secondary: &quot;eventIDSync.main&quot;,
+				&quot;eventIDSync.mainTimeout&quot;.
+
+				Read scevent's documentation on Distributed Event ID Allocation for the
+				full mechanism, including the /api/1/try-to-associate?allocate endpoint
+				used internally for the handshake and the /api/1/allocate endpoint used
+				for the split-origin and forced new-event commands.
 				</description>
 				<parameter name="main" type="string">
 					<description>
 					URL of the main instance's REST API, for example
 					"http://event-main.example.org:18182". Leave empty to make this
-					instance a main instance (or a standalone instance). When set, this
-					instance acts as a secondary instance and asks the configured main
-					instance for an event ID before creating a new event. If the main
-					instance cannot be reached within :confval:`eventIDSync.mainTimeout`
-					seconds the secondary instance falls back to local event ID
-					allocation.
+					instance a main instance (or a standalone instance) but configure
+					&quot;restAPI&quot;, &quot;eventIDSync.cacheRetention&quot;,
+					&quot;eventIDSync.db&quot;, &quot;eventIDSync.databaseRetention&quot;.
 
 					The URL may include an explicit path; if no path is given,
 					"/api/1/try-to-associate" is used. Both "http" and "https" schemes
 					are supported.
 					</description>
 				</parameter>
-				<parameter name="mainTimeout" type="int" unit="s" default="5">
+				<parameter name="mainTimeout" type="int" unit="s" default="5" range="1..inf">
 					<description>
 					Maximum number of seconds a secondary instance waits for the main
 					instance's response before falling back to local event ID
-					allocation. Only effective when :confval:`eventIDSync.main` is set.
-					Must be greater than zero.
+					allocation. Only effective when &quot;eventIDSync.main&quot; is set.
 					</description>
 				</parameter>
-				<parameter name="cacheRetention" type="int" unit="s" default="1800">
+				<parameter name="cacheRetention" type="int" unit="s" default="1800" range="1..inf">
 					<description>
 					Number of seconds a main instance keeps a reserved event ID in its
 					in-memory cache, together with the foreign origin that triggered the
 					reservation. While the entry is cached, a local origin matching that
 					foreign origin is assigned the same event ID instead of allocating a
 					new one. After this time the entry is dropped from the cache and the
-					event ID may be reused by subsequent allocations. Must be greater
-					than zero.
+					event ID may be reused by subsequent allocations.
 					</description>
 				</parameter>
-				<parameter name="db" type="string" default="">
+				<parameter name="db" type="file" default="" options="write">
 					<description>
 					Path to an SQLite database file used by a main instance to keep the
 					event IDs it reserves on behalf of secondary instances beyond the
@@ -533,18 +539,18 @@
 					request the main instance looks up the incoming origin both by its
 					public ID (fast path) and by a windowed epicenter/shared-pick
 					comparison over all stored origins around the incoming origin time
-					(bounded by :confval:`eventAssociation.eventTimeBefore` and
-					:confval:`eventAssociation.eventTimeAfter`), mirroring the strategy
+					(bounded by &quot;eventAssociation.eventTimeBefore&quot; and
+					&quot;eventAssociation.eventTimeAfter&quot;), mirroring the strategy
 					used against the SeisComP database. Only relevant in main mode
-					(:confval:`eventIDSync.main` empty).
+					(&quot;eventIDSync.main&quot; empty).
 					</description>
 				</parameter>
 				<parameter name="databaseRetention" type="int" unit="s" default="-1">
 					<description>
 					Number of seconds a reserved event ID is kept in the persistent
-					database given by :confval:`eventIDSync.db`, measured by origin
+					database given by &quot;eventIDSync.db&quot;, measured by origin
 					time. Should be at least as large as
-					:confval:`eventIDSync.cacheRetention`; a larger value lets the main
+					&quot;eventIDSync.cacheRetention&quot;; a larger value lets the main
 					instance keep answering secondary-instance requests for older
 					origins after a restart. Rows older than this are pruned at startup
 					and periodically at runtime. A negative value (the default)
