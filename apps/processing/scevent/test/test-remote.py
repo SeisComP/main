@@ -20,10 +20,13 @@
 ###########################################################################
 
 import os
+import re
 
 import requests
 import shutil
 import sys
+
+from datetime import datetime, timedelta
 
 from utils import Service, ManagedService, ManagedDispatchReceive
 
@@ -33,6 +36,13 @@ PORT_SCHUB_A = 9981
 PORT_SCHUB_B = 9982
 PORT_SCEVENT_A = 9991
 PORT_SCEVENT_B = 9992
+
+# Compare picks by stream, phase and time instead of publicID. Required for
+# matching origins of different systems whose picks never share publicIDs.
+PICK_TIME_MATCHING = [
+    "--eventAssociation.maximumMatchingArrivalTimeDiff=0.5",
+    "--eventAssociation.compareAllArrivalTimes=true",
+]
 
 
 class Schub(Service):
@@ -62,13 +72,21 @@ class Schub(Service):
 
 class SCEvent(Service):
     def __init__(
-        self, name, restPort, schubPort, idPrefix, leaderPort=None, cacheDB=None
+        self,
+        name,
+        restPort,
+        schubPort,
+        idPrefix,
+        leaderPort=None,
+        cacheDB=None,
+        extraArgs=None,
     ):
         super().__init__(name, restPort)
         self.schubPort = schubPort
         self.idPrefix = idPrefix
         self.leaderPort = leaderPort
         self.cacheDB = cacheDB
+        self.extraArgs = extraArgs or []
 
     def command(self):
         cmd = [
@@ -86,12 +104,62 @@ class SCEvent(Service):
         if self.cacheDB:
             cmd.append(f"--eventIDSync.db={self.cacheDB}")
 
-        return cmd
+        return cmd + self.extraArgs
 
 
 def assertResult(context, expected, got):
     if expected != got:
         raise ValueError(f"invalid {context}, expected {expected}, got {got}")
+
+
+def assertDifferent(context, unexpected, got):
+    if unexpected == got:
+        raise ValueError(f"invalid {context}, expected value other than {got}")
+
+
+TIME_VALUE = re.compile(r"(<time>\s*<value>)([^<]*)")
+LATITUDE_VALUE = re.compile(r"(<latitude>\s*<value>)([^<]*)")
+
+
+def shiftTime(value, seconds):
+    # Parse e.g. 2026-05-28T10:14:19.86Z with a variable number of fraction
+    # digits.
+    base, _, frac = value.rstrip("Z").partition(".")
+    t = datetime.strptime(base, "%Y-%m-%dT%H:%M:%S")
+    t += timedelta(seconds=float(f"0.{frac or 0}") + seconds)
+    return t.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def writeVariant(src, dst, latitude=None, originTimeShift=0.0, pickTimeShift=0.0):
+    """Copy an SCML file containing picks followed by one origin and modify
+    the origin location and time and/or all pick times."""
+    with open(src, "r", encoding="utf-8") as fd:
+        xml = fd.read()
+
+    pos = xml.index("<origin ")
+    picks, origin = xml[:pos], xml[pos:]
+
+    if pickTimeShift:
+        picks = TIME_VALUE.sub(
+            lambda m: m.group(1) + shiftTime(m.group(2), pickTimeShift), picks
+        )
+
+    if originTimeShift:
+        origin = TIME_VALUE.sub(
+            lambda m: m.group(1) + shiftTime(m.group(2), originTimeShift),
+            origin,
+            count=1,
+        )
+
+    if latitude is not None:
+        origin = LATITUDE_VALUE.sub(
+            lambda m: m.group(1) + str(latitude), origin, count=1
+        )
+
+    with open(dst, "w", encoding="utf-8") as fd:
+        fd.write(picks + origin)
+
+    return dst
 
 
 class TestRemote:
@@ -376,6 +444,115 @@ class TestRemote:
                 assertResult("status code", 200, r.status_code)
                 assertResult("content", eventID, r.text)
 
+    def testReservationPickMatching(self, tb1File1, tb2File1):
+        # A reservation made for a secondary's origin must be matched by a local origin
+        # of the same earthquake based on its picks, even if the local origin is badly.
+        # The two origins use picks with different publicIDs (tb1 vs. tb2), so a match
+        # is only possible if picks are compared by stream, phase and time.
+        mislocated = writeVariant(
+            tb2File1, "pm-tb2-1-mislocated.xml", latitude=20.0, originTimeShift=-150
+        )
+        shiftedPicks = writeVariant(
+            tb2File1,
+            "pm-tb2-1-mislocated-shifted-picks.xml",
+            latitude=20.0,
+            originTimeShift=-150,
+            pickTimeShift=5,
+        )
+
+        with open(tb1File1, "r", encoding="utf-8") as fd:
+            reference = fd.read()
+
+        URL = f"http://127.0.0.1:{PORT_SCEVENT_A}/api/1/try-to-associate?allocate"
+        HEADERS = {"content-type": "text/xml"}
+
+        cases = [
+            # (name, scevent arguments, origin file, expect reserved eventID)
+            ("picks match by time", PICK_TIME_MATCHING, mislocated, True),
+            ("picks outside time window", PICK_TIME_MATCHING, shiftedPicks, False),
+            ("picks compared by publicID", [], mislocated, False),
+        ]
+
+        for name, args, originFile, expectMatch in cases:
+            with open(originFile, "r", encoding="utf-8") as fd:
+                data = fd.read()
+
+            with ManagedService(Schub("schubA", PORT_SCHUB_A)):
+                with ManagedService(
+                    SCEvent(
+                        "sceventPM", PORT_SCEVENT_A, PORT_SCHUB_A, "A", extraArgs=args
+                    )
+                ):
+                    r = requests.post(
+                        URL, data=reference, headers=HEADERS, timeout=TIMEOUT
+                    )
+                    assertResult(f"[{name}] status code", 200, r.status_code)
+                    reservedID = r.text
+
+                    r = requests.post(URL, data=data, headers=HEADERS, timeout=TIMEOUT)
+                    assertResult(f"[{name}] status code", 200, r.status_code)
+                    if expectMatch:
+                        assertResult(f"[{name}] eventID", reservedID, r.text)
+                    else:
+                        assertDifferent(f"[{name}] eventID", reservedID, r.text)
+
+    def testEventIDSyncPickMatching(self, tb1File1, tb2File1):
+        # The main instance forms an event from a mislocated origin whose picks
+        # belong to a real earthquake (fake origin, example 20261201.2138). The
+        # secondary's well located origin of the same earthquake must end up
+        # with the same eventID in both orders of arrival:
+        #
+        # 1. main first: the secondary sends its origin including the picks,
+        #    the main matches the existing event by pick times and returns its
+        #    eventID.
+        # 2. secondary first: the main reserves an eventID for the secondary's
+        #    origin, the main's own mislocated origin matches the reservation by
+        #    pick times and creates the event with the reserved eventID.
+        fake = writeVariant(
+            tb1File1, "pm-tb1-1-fake.xml", latitude=20.0, originTimeShift=-150
+        )
+
+        for mainFirst in (True, False):
+            order = "main first" if mainFirst else "secondary first"
+            with ManagedService(Schub("schubA", PORT_SCHUB_A)), ManagedService(
+                Schub("schubB", PORT_SCHUB_B)
+            ), ManagedService(
+                SCEvent(
+                    "sceventA",
+                    PORT_SCEVENT_A,
+                    PORT_SCHUB_A,
+                    "A",
+                    extraArgs=PICK_TIME_MATCHING,
+                )
+            ), ManagedService(
+                SCEvent(
+                    "sceventB",
+                    PORT_SCEVENT_B,
+                    PORT_SCHUB_B,
+                    "B",
+                    leaderPort=PORT_SCEVENT_A,
+                    extraArgs=PICK_TIME_MATCHING,
+                )
+            ):
+                steps = [
+                    ("main", PORT_SCHUB_A, fake),
+                    ("secondary", PORT_SCHUB_B, tb2File1),
+                ]
+                if not mainFirst:
+                    steps.reverse()
+
+                eventIDs = []
+                for role, port, originFile in steps:
+                    with ManagedDispatchReceive(
+                        f"dp_pm_{role}", port, originFile
+                    ) as mdr:
+                        if mdr.error:
+                            raise ValueError(f"[{order}] [{role}]: {mdr.error}")
+                        eventIDs.append(mdr.eventID)
+
+                assertResult(f"[{order}] eventID", eventIDs[0], eventIDs[1])
+                assertResult(f"[{order}] eventID prefix", "A", eventIDs[0][:1])
+
     def __call__(self):
         print("Testing scevent API")
         tb1File1 = os.path.join(self.rootdir, "input/tb1/1.xml")
@@ -394,6 +571,10 @@ class TestRemote:
                 self.testEvenIDSync(
                     tb1File1, tb1File2, tb2File1, tb2File2, tb2File2a, tb2File2b
                 )
+
+        # Each case runs on fresh brokers and databases
+        self.testReservationPickMatching(tb1File1, tb2File1)
+        self.testEventIDSyncPickMatching(tb1File1, tb2File1)
 
 
 # ------------------------------------------------------------------------------

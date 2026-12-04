@@ -157,6 +157,16 @@ class DispatchReceive(client.Application):
     # Messaging group scevent listens on for journal entries (its primary group).
     EVENT_GROUP = "EVENT"
 
+    def _addOriginNotifiers(self, origin):
+        # Notifiers serialize their object without children (IGNORE_CHILDS):
+        # create one notifier per arrival, otherwise the receiver gets an origin
+        # without arrivals and cannot match picks.
+        datamodel.Notifier.Create(self.EP_PARENT_ID, datamodel.OP_ADD, origin)
+        for i in range(origin.arrivalCount()):
+            datamodel.Notifier.Create(
+                origin.publicID(), datamodel.OP_ADD, origin.arrival(i)
+            )
+
     def _sendOrigin(self, originFile):
         ep = self.readEventParameters(originFile)
         if ep.originCount() == 0:
@@ -170,10 +180,11 @@ class DispatchReceive(client.Application):
         # picks and the pick-based match silently fails.
         #
         # Notifier.Create records an OP_ADD for each object without moving or
-        # re-parenting it, so the origin and picks can stay attached to 'ep'. The
-        # arrivals ride along with the origin (they are sub-elements of it). 'ep' is
-        # kept referenced until after send() so none of the referenced objects are
-        # collected mid-flight.
+        # re-parenting it, so the origin and picks can stay attached to 'ep'. A
+        # notifier serializes its object without children, so the arrivals need
+        # notifiers of their own (see _addOriginNotifiers). 'ep' is kept referenced
+        # until after send() so none of the referenced objects are collected
+        # mid-flight.
         origin = ep.origin(0)
         originID = origin.publicID()
 
@@ -186,7 +197,7 @@ class DispatchReceive(client.Application):
         # and tries to resolve its arrivals' picks.
         for pick in picks:
             datamodel.Notifier.Create(self.EP_PARENT_ID, datamodel.OP_ADD, pick)
-        datamodel.Notifier.Create(self.EP_PARENT_ID, datamodel.OP_ADD, origin)
+        self._addOriginNotifiers(origin)
         msg = datamodel.Notifier.GetMessage()
         datamodel.Notifier.SetEnabled(False)
         if msg is None:
@@ -272,7 +283,7 @@ class DispatchReceive(client.Application):
         # (added last, in the same message) is handled.
         for pick in picks:
             datamodel.Notifier.Create(self.EP_PARENT_ID, datamodel.OP_ADD, pick)
-        datamodel.Notifier.Create(self.EP_PARENT_ID, datamodel.OP_ADD, origin)
+        self._addOriginNotifiers(origin)
         datamodel.Notifier.Create(
             self.JOURNALING_PARENT_ID, datamodel.OP_ADD, entry
         )

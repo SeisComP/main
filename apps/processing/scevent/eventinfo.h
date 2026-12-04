@@ -42,6 +42,7 @@ DEFINE_SMARTPOINTER(EventInformation);
 struct EventInformation : public Seiscomp::Core::BaseObject {
 	using Cache = DataModel::PublicObjectCache;
 	using PickCache = std::map<std::string, DataModel::PickPtr>;
+	typedef std::multimap<std::string, DataModel::PickPtr> PickAssociation;
 
 	EventInformation(Cache *cache, Config *cfg);
 
@@ -55,7 +56,13 @@ struct EventInformation : public Seiscomp::Core::BaseObject {
 
 	~EventInformation();
 
-	//! Loads an event from the database
+	/**
+	 * @brief Loads an event from the database.
+	 * @param q The database query interface.
+	 * @param eventID The publicID of the event.
+	 * @param self The author of this application, used to evaluate journal
+	 *             entries.
+	 */
 	void load(DataModel::DatabaseQuery *q,
 	          const std::string &eventID,
 	          const std::string &self);
@@ -66,7 +73,15 @@ struct EventInformation : public Seiscomp::Core::BaseObject {
 
 	void loadAssocations(DataModel::DatabaseQuery *q);
 
-	//! Returns the number of matching picks
+	/**
+	 * @brief Counts the arrivals of an origin whose picks match the picks of
+	 *        this event.
+	 * @param q The database query interface used to load missing arrivals.
+	 * @param o The origin to compare.
+	 * @param cache Optional picks of \p o. If set, the picks of \p o are only
+	 *              looked up there and not in the object cache.
+	 * @return The number of matching picks.
+	 */
 	size_t matchingPicks(DataModel::DatabaseQuery *q, DataModel::Origin *o,
 	                     const PickCache *cache);
 
@@ -83,10 +98,30 @@ struct EventInformation : public Seiscomp::Core::BaseObject {
 
 	void insertPick(DataModel::Pick *p);
 
+	/**
+	 * @brief Returns the key under which a pick is stored in \ref picks.
+	 * @param p The pick.
+	 * @return The key "network.station".
+	 */
+	static std::string pickKey(const DataModel::Pick *p);
+
+	/**
+	 * @brief Compares a pick by time with the picks of the same station and
+	 *        short phase name.
+	 * Used when eventAssociation.maximumMatchingArrivalTimeDiff >= 0. Honours
+	 * eventAssociation.compareAllArrivalTimes.
+	 * @param cfg The configuration providing the time window.
+	 * @param p The pick to compare.
+	 * @param ref The picks to compare with, grouped by pickKey().
+	 * @return True if \p p matches the picks in \p ref within the configured
+	 *         time window.
+	 */
+	static bool matchesByTime(const Config &cfg, const DataModel::Pick *p,
+	                          const PickAssociation &ref);
+
 	Cache                                 *cache;
 	Config                                *cfg;
 
-	typedef std::multimap<std::string, DataModel::PickPtr> PickAssociation;
 	bool                                   created{false};
 	std::set<std::string>                  pickIDs;
 	PickAssociation                        picks;
