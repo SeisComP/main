@@ -465,7 +465,7 @@ std::string EventTool::reserveEventID(const DataModel::EventParameters *ep,
 	// secondary instance has already created, so the reservation must always be
 	// fresh. The caller must hold _associationMutex.
 	if ( !forceFresh ) {
-		auto cachedID = findAllocatedMatch(org);
+		auto cachedID = findAllocatedMatch(org, &cache);
 		if ( !cachedID.empty() ) {
 			// Re-cache the entry (and refresh its TTL) so a quickly-repeated retry from
 			// the secondary instance keeps the same reservation alive rather than
@@ -530,8 +530,8 @@ std::string EventTool::reserveEventID(const DataModel::EventParameters *ep,
 
 // >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
 bool EventTool::matchOrigin(
-	Origin *incoming, Origin *candidate,
-	const EventInformation::PickCache &candidatePicks) const {
+	Origin *incoming, const EventInformation::PickCache &incomingPicks,
+	Origin *candidate, const EventInformation::PickCache &candidatePicks) const {
 	const auto &cfg = _config.eventAssociation;
 
 	// Count matching picks if pick information is available on both sides.
@@ -539,10 +539,32 @@ bool EventTool::matchOrigin(
 	// match.
 	size_t matchingPicks = 0;
 	if ( !candidatePicks.empty() && incoming->arrivalCount() ) {
-		for ( size_t i = 0; i < incoming->arrivalCount(); ++i ) {
-			auto *arr = incoming->arrival(i);
-			if ( candidatePicks.find(arr->pickID()) != candidatePicks.end() ) {
-				++matchingPicks;
+		if ( cfg.maxMatchingPicksTimeDiff < 0 ) {
+			for ( size_t i = 0; i < incoming->arrivalCount(); ++i ) {
+				auto *arr = incoming->arrival(i);
+				if ( candidatePicks.find(arr->pickID()) != candidatePicks.end() ) {
+					++matchingPicks;
+				}
+			}
+		}
+		else {
+			// Compare by stream, phase and time: pick IDs differ between the
+			// main and secondary instances.
+			EventInformation::PickAssociation ref;
+			for ( const auto &[id, pick] : candidatePicks ) {
+				if ( pick ) {
+					ref.insert({ EventInformation::pickKey(pick.get()), pick });
+				}
+			}
+
+			for ( size_t i = 0; i < incoming->arrivalCount(); ++i ) {
+				auto it = incomingPicks.find(incoming->arrival(i)->pickID());
+				if ( it == incomingPicks.end() || !it->second ) {
+					continue;
+				}
+				if ( EventInformation::matchesByTime(_config, it->second.get(), ref) ) {
+					++matchingPicks;
+				}
 			}
 		}
 	}
@@ -582,7 +604,28 @@ bool EventTool::matchOrigin(
 
 
 // >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
-std::string EventTool::findAllocatedMatch(Origin *origin) {
+void EventTool::collectPicks(Origin *origin, EventInformation::PickCache &picks) {
+	for ( size_t i = 0; i < origin->arrivalCount(); ++i ) {
+		const auto &pickID = origin->arrival(i)->pickID();
+		if ( PickPtr p = _cache.get<Pick>(pickID) ) {
+			picks[pickID] = p;
+		}
+	}
+}
+// <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
+
+
+
+
+// >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
+std::string EventTool::findAllocatedMatch(Origin *origin,
+                                          const EventInformation::PickCache *picks) {
+	EventInformation::PickCache localPicks;
+	if ( !picks && _config.eventAssociation.maxMatchingPicksTimeDiff >= 0 ) {
+		collectPicks(origin, localPicks);
+	}
+	const auto &incomingPicks = picks ? *picks : localPicks;
+
 	for ( auto it = _allocatedEventIDs.begin();
 	      it != _allocatedEventIDs.end(); ++it ) {
 		auto *cached = it->origin.get();
@@ -590,7 +633,7 @@ std::string EventTool::findAllocatedMatch(Origin *origin) {
 			continue;
 		}
 
-		if ( matchOrigin(origin, cached, it->picks) ) {
+		if ( matchOrigin(origin, incomingPicks, cached, it->picks) ) {
 			string eventID = it->eventID;
 			SEISCOMP_INFO("Local origin %s matches reserved eventID %s",
 			              origin->publicID(), eventID);
@@ -766,6 +809,12 @@ std::string EventTool::findPersistedMatch(
 		return {};
 	}
 
+	EventInformation::PickCache localPicks;
+	if ( !picks && _config.eventAssociation.maxMatchingPicksTimeDiff >= 0 ) {
+		collectPicks(origin, localPicks);
+	}
+	const auto &incomingPicks = picks ? *picks : localPicks;
+
 	for ( const auto &row : rows ) {
 		EventParametersPtr ep = deserializeEP(row.originXML);
 		if ( !ep || ep->originCount() == 0 ) {
@@ -782,7 +831,7 @@ std::string EventTool::findPersistedMatch(
 			candidatePicks[pick->publicID()] = pick;
 		}
 
-		if ( matchOrigin(origin, candidate, candidatePicks) ) {
+		if ( matchOrigin(origin, incomingPicks, candidate, candidatePicks) ) {
 			SEISCOMP_INFO("Origin %s matches persisted eventID %s (stored origin %s)",
 			              origin->publicID(), row.eventID, row.originID);
 			SEISCOMP_LOG(_infoChannel,
@@ -865,6 +914,16 @@ std::string EventTool::requestEventIDFromMain(
 	const auto &mainURL = _config.eventIDSync.main;
 	if ( mainURL.empty() ) {
 		return {};
+	}
+
+	// Callers on the messaging path pass no pick cache. Collect the origin's
+	// picks locally so the main instance can match by picks. This has to happen
+	// before the registration guard below, because a pick loaded from the
+	// database must be registered normally.
+	EventInformation::PickCache localPicks;
+	if ( !picks ) {
+		collectPicks(origin, localPicks);
+		picks = &localPicks;
 	}
 
 	// Build a minimal EventParameters payload carrying a clone of the origin (and any
@@ -3164,7 +3223,7 @@ EventInformationPtr EventTool::associateOrigin(Seiscomp::DataModel::Origin *orig
 
 			if ( !_allocatedEventIDs.empty() ) {
 				// findAllocatedMatch logs the match itself.
-				reservedID = findAllocatedMatch(origin);
+				reservedID = findAllocatedMatch(origin, pickCache);
 				reservedFromLocalMatch = !reservedID.empty();
 			}
 

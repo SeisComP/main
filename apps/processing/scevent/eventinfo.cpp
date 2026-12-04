@@ -235,52 +235,7 @@ size_t EventInformation::matchingPicks(DataModel::DatabaseQuery *q,
 				continue;
 			}
 
-			string id = p->waveformID().networkCode() + "." +
-			            p->waveformID().stationCode();
-
-			char code = ' ';
-			try {
-				code = Util::getShortPhaseName(p->phaseHint().code());
-			}
-			catch ( ... ) {}
-
-			auto range = picks.equal_range(id);
-			int hit = 0, cnt = 0;
-			for ( auto it = range.first; it != range.second; ++it ) {
-				Pick *cmp = it->second.get();
-				char cmpCode = ' ';
-				try {
-					cmpCode = Util::getShortPhaseName(cmp->phaseHint().code());
-				}
-				catch ( ... ) {}
-
-				if ( code != cmpCode ) {
-					continue;
-				}
-
-				++cnt;
-				try {
-					double diff = fabs((double)(cmp->time().value() - p->time().value()));
-					if ( diff <= cfg->eventAssociation.maxMatchingPicksTimeDiff )
-						++hit;
-				}
-				catch ( ... ) {}
-			}
-
-			// No picks checked, continue
-			if ( !hit ) {
-				continue;
-			}
-
-			if ( cfg->eventAssociation.matchingPicksTimeDiffAND ) {
-				// Here AND is implemented. The distance to every single pick must
-				// lie within the configured threshold
-				if ( hit == cnt ) {
-					++matches;
-				}
-			}
-			else {
-				// OR, at least one pick must match
+			if ( matchesByTime(*cfg, p.get(), picks) ) {
 				++matches;
 			}
 		}
@@ -571,7 +526,61 @@ bool EventInformation::setFeltReport(DataModel::JournalEntry *e, string &error) 
 
 // >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
 void EventInformation::insertPick(Pick *p) {
-	string id = p->waveformID().networkCode() + "." + p->waveformID().stationCode();
-	picks.insert({ id, p });
+	picks.insert({ pickKey(p), p });
+}
+// <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
+
+
+
+
+// >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
+string EventInformation::pickKey(const Pick *p) {
+	return p->waveformID().networkCode() + "." + p->waveformID().stationCode();
+}
+// <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
+
+
+
+
+// >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
+bool EventInformation::matchesByTime(const Config &cfg, const Pick *p,
+                                     const PickAssociation &ref) {
+	char code = ' ';
+	try {
+		code = Util::getShortPhaseName(p->phaseHint().code());
+	}
+	catch ( ... ) {}
+
+	auto range = ref.equal_range(pickKey(p));
+	int hit = 0, cnt = 0;
+	for ( auto it = range.first; it != range.second; ++it ) {
+		const Pick *cmp = it->second.get();
+		char cmpCode = ' ';
+		try {
+			cmpCode = Util::getShortPhaseName(cmp->phaseHint().code());
+		}
+		catch ( ... ) {}
+
+		if ( code != cmpCode ) {
+			continue;
+		}
+
+		++cnt;
+		try {
+			double diff = fabs((double)(cmp->time().value() - p->time().value()));
+			if ( diff <= cfg.eventAssociation.maxMatchingPicksTimeDiff )
+				++hit;
+		}
+		catch ( ... ) {}
+	}
+
+	// No picks checked
+	if ( !hit ) {
+		return false;
+	}
+
+	// AND: the distance to every single pick must lie within the configured
+	// threshold. OR: at least one pick must match.
+	return !cfg.eventAssociation.matchingPicksTimeDiffAND || hit == cnt;
 }
 // <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<

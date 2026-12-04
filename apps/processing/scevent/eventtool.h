@@ -145,26 +145,50 @@ class EventTool : public Application {
 		EventInformationPtr findAssociatedEvent(DataModel::Origin *origin);
 		EventInformationPtr findAssociatedEvent(DataModel::FocalMechanism *fm);
 
-		//! Chooses the preferred origin and magnitude for an event
+		/**
+		 * @brief Chooses the preferred origin and magnitude for an event.
+		 * @param info The event.
+		 * @param origin The origin which may become preferred.
+		 * @param mag The magnitude which triggered the update, may be nullptr.
+		 * @param realOriginUpdate True if the origin itself was updated, not only
+		 *                         one of its magnitudes.
+		 * @param refresh Force an event update even if nothing changed.
+		 */
 		void choosePreferred(EventInformation *info, DataModel::Origin *origin,
 		                     DataModel::Magnitude *mag,
 		                     bool realOriginUpdate = false,
 		                     bool refresh = false);
 
-		//! Chooses the preferred focal mechanism an event
+		/**
+		 * @brief Chooses the preferred focal mechanism for an event.
+		 * @param info The event.
+		 * @param fm The focal mechanism which may become preferred.
+		 */
 		void choosePreferred(EventInformation *info, DataModel::FocalMechanism *fm);
 
-		//! Select the preferred origin again among all associated origins
+		/**
+		 * @brief Selects the preferred origin again among all associated origins.
+		 * @param info The event.
+		 * @param refresh Force an event update even if nothing changed.
+		 */
 		void updatePreferredOrigin(EventInformation *info, bool refresh = false);
 		void updatePreferredFocalMechanism(EventInformation *info);
 
-		//! Merges two events. Returns false if nothing has been done due to
-		//! errors. The source event
+		/**
+		 * @brief Merges two events. The source event is deleted afterwards.
+		 * @param target The event receiving the origins and focal mechanisms.
+		 * @param source The event to merge into \p target.
+		 * @return False if nothing has been done due to errors.
+		 */
 		bool mergeEvents(EventInformation *target, EventInformation *source);
 
 		bool checkRegionFilter(const Config::RegionFilters &f, const DataModel::Origin *origin);
 
-		//! Returns the preferred magnitude for an origin
+		/**
+		 * @brief Returns the preferred magnitude for an origin.
+		 * @param origin The origin.
+		 * @return The preferred magnitude or nullptr.
+		 */
 		DataModel::Magnitude *preferredMagnitude(DataModel::Origin *origin);
 
 		DataModel::Event *getEventForOrigin(const std::string &originID);
@@ -185,95 +209,167 @@ class EventTool : public Application {
 		bool hasDelayedEvent(const std::string &publicID,
 		                     DelayReason reason) const;
 
-		//! Asks the configured eventID main instance which eventID to use for
-		//! \p origin via the main instance's /try-to-associate?allocate
-		//! endpoint. Returns the main instance's eventID on success or an empty
-		//! string on timeout / error / 204 response. Picks known to the caller
-		//! can be supplied so that the main instance can later match local
-		//! origins against the foreign one.
+		/**
+		 * @brief Asks the configured eventID main instance which eventID to use
+		 *        for an origin.
+		 * Uses the main instance's /try-to-associate?allocate endpoint.
+		 * @param origin The origin.
+		 * @param picks Picks of \p origin known to the caller. If nullptr, they
+		 *              are collected from the object cache. They are sent along
+		 *              so that the main instance can match them against its own
+		 *              origins.
+		 * @return The main instance's eventID or an empty string on timeout,
+		 *         error or 204 response.
+		 */
 		std::string queryMainForEventID(
 			DataModel::Origin *origin,
 			const EventInformation::PickCache *picks = nullptr
 		);
 
-		//! Asks the configured eventID main instance to reserve a brand-new,
-		//! distinct eventID for \p origin via the main instance's /allocate
-		//! endpoint, regardless of whether the origin matches an existing event.
-		//! Used by the EvSplitOrg and EvNewEvent paths on a secondary instance.
-		//! Returns the reserved eventID or an empty string on timeout / error /
-		//! 204 response.
+		/**
+		 * @brief Asks the configured eventID main instance to reserve a brand-new,
+		 *        distinct eventID for an origin.
+		 * Uses the main instance's /allocate endpoint, regardless of whether the
+		 * origin matches an existing event. Used by the EvSplitOrg and EvNewEvent
+		 * paths on a secondary instance.
+		 * @param origin The origin.
+		 * @param picks Picks of \p origin known to the caller. If nullptr, they
+		 *              are collected from the object cache.
+		 * @return The reserved eventID or an empty string on timeout, error or
+		 *         204 response.
+		 */
 		std::string allocateMainEventID(
 			DataModel::Origin *origin,
 			const EventInformation::PickCache *picks = nullptr
 		);
 
-		//! Shared implementation of queryMainForEventID() and
-		//! allocateMainEventID(): builds the EventParameters payload from
-		//! \p origin (and \p picks) and POSTs it to \p endpoint on the
-		//! configured main instance, returning the eventID from the response.
+		/**
+		 * @brief Shared implementation of queryMainForEventID() and
+		 *        allocateMainEventID().
+		 * Builds the EventParameters payload from \p origin and \p picks and
+		 * POSTs it to \p endpoint on the configured main instance.
+		 * @param origin The origin.
+		 * @param picks Picks of \p origin. If nullptr, they are collected from
+		 *              the object cache.
+		 * @param endpoint The REST endpoint path including the query string.
+		 * @return The eventID from the response or an empty string.
+		 */
 		std::string requestEventIDFromMain(
 			DataModel::Origin *origin,
 			const EventInformation::PickCache *picks,
 			const std::string &endpoint
 		);
 
-		//! Returns the eventID of a cached allocation whose foreign
-		//! origin matches \p origin according to the same
-		//! time / distance / matching-picks criteria used for live
-		//! events. The matched entry is kept (not removed) so its ID
-		//! stays reserved and is never re-handed out by allocateEventID();
-		//! it is dropped explicitly via releaseAllocatedEventID() once a
-		//! local event has been formed from it, or otherwise by TTL expiry.
-		//! Returns an empty string when no match is found. The caller must
-		//! hold _associationMutex.
-		std::string findAllocatedMatch(DataModel::Origin *origin);
+		/**
+		 * @brief Returns the eventID of a cached allocation whose foreign origin
+		 *        matches an origin.
+		 * The same time / distance / matching-picks criteria as for live events
+		 * are used. The matched entry is kept (not removed) so its ID stays
+		 * reserved and is never re-handed out by allocateEventID(); it is dropped
+		 * explicitly via releaseAllocatedEventID() once a local event has been
+		 * formed from it, or otherwise by TTL expiry. The caller must hold
+		 * _associationMutex.
+		 * @param origin The origin to match.
+		 * @param picks Picks of \p origin if already known (e.g. sent by a
+		 *              secondary instance). If nullptr, they are loaded from the
+		 *              object cache when needed for time based pick comparison.
+		 * @return The reserved eventID or an empty string if no match is found.
+		 */
+		std::string findAllocatedMatch(DataModel::Origin *origin,
+		                               const EventInformation::PickCache *picks = nullptr);
 
-		//! Removes the reservation for \p eventID from the in-memory cache.
-		//! Called once a local event has actually been formed from a reserved
-		//! ID (see findAllocatedMatch): the event then guards the ID against
-		//! re-allocation, so the reservation is no longer needed. Reservations
-		//! handed to secondary instances via /allocate are not released this way
-		//! and expire by TTL instead. No-op if the ID is not cached. The caller
-		//! must hold _associationMutex.
+		/**
+		 * @brief Removes the reservation for an eventID from the in-memory cache.
+		 * Called once a local event has actually been formed from a reserved ID
+		 * (see findAllocatedMatch()): the event then guards the ID against
+		 * re-allocation, so the reservation is no longer needed. Reservations
+		 * handed to secondary instances via /allocate are not released this way
+		 * and expire by TTL instead. No-op if the ID is not cached. The caller must
+		 * hold _associationMutex.
+		 * @param eventID The reserved eventID.
+		 */
 		void releaseAllocatedEventID(const std::string &eventID);
 
-		//! Looks up a reserved eventID in the persistent allocation store
-		//! (if configured). First tries a direct origin-publicID match
-		//! (fast path), then a windowed epicenter/pick comparison over all
-		//! stored origins around the incoming origin's time. Returns an
-		//! empty string when no match is found or no store is configured.
-		//! The caller must hold _associationMutex.
+		/**
+		 * @brief Looks up a reserved eventID in the persistent allocation store
+		 *        (if configured).
+		 * First tries a direct origin-publicID match (fast path), then a windowed
+		 * epicenter/pick comparison over all stored origins around the incoming
+		 * origin's time. The caller must hold _associationMutex.
+		 * @param origin The origin to match.
+		 * @param picks Picks of \p origin if already known. If nullptr, they are
+		 *              loaded from the object cache when needed for time based
+		 *              pick comparison.
+		 * @return The reserved eventID or an empty string if no match is found
+		 *         or no store is configured.
+		 */
 		std::string findPersistedMatch(
 			DataModel::Origin *origin,
 			const EventInformation::PickCache *picks);
 
-		//! Persists a reservation (origin time, eventID, origin publicID and
-		//! the origin/picks serialized as SCML) to the allocation store, if
-		//! configured. The caller must hold _associationMutex.
+		/**
+		 * @brief Persists a reservation to the allocation store, if configured.
+		 * Stores the origin time, eventID, origin publicID and the origin/picks
+		 * serialized as SCML. The caller must hold _associationMutex.
+		 * @param eventID The reserved eventID.
+		 * @param ep The EventParameters holding the origin and its picks.
+		 */
 		void persistAllocation(const std::string &eventID,
 		                       const DataModel::EventParameters *ep);
 
-		//! Reserves an eventID for \p org: reuses an existing reservation for
-		//! the same foreign origin (in-memory or persisted, for idempotent
-		//! re-requests) or allocates a fresh one, caching and persisting it.
-		//! Shared by tryToAssociate()'s allocation path and allocateNewEventID().
-		//! The caller must hold _associationMutex.
+		/**
+		 * @brief Reserves an eventID for an origin.
+		 * Reuses an existing reservation for the same foreign origin (in-memory or
+		 * persisted, for idempotent re-requests) or allocates a fresh one, caching
+		 * and persisting it. Shared by tryToAssociate()'s allocation path and
+		 * allocateNewEventID(). The caller must hold _associationMutex.
+		 * @param ep The EventParameters holding the origin and its picks.
+		 * @param org The origin.
+		 * @param cache The picks of \p org. Moved into the reservation.
+		 * @param forceFresh Always allocate a new eventID, skipping existing
+		 *                   reservations.
+		 * @return The reserved eventID or an empty string if none is available.
+		 */
 		std::string reserveEventID(const DataModel::EventParameters *ep,
 		                           DataModel::Origin *org,
 		                           EventInformation::PickCache &cache,
 		                           bool forceFresh = false);
 
-		//! Shared matching predicate used by both the in-memory and the
-		//! persistent match paths: true if candidate matches incoming by
-		//! shared picks or by epicenter/time within the configured limits.
+		/**
+		 * @brief Shared matching predicate used by both the in-memory and the
+		 *        persistent match paths.
+		 * Picks are compared by publicID or, if
+		 * eventAssociation.maximumMatchingArrivalTimeDiff >= 0, by network.station,
+		 * phase and time, which also matches picks of different systems.
+		 * @param incoming The origin to match.
+		 * @param incomingPicks The picks of \p incoming. Only used for time based
+		 *                      pick comparison.
+		 * @param candidate The origin of a reservation.
+		 * @param candidatePicks The picks of \p candidate.
+		 * @return True if \p candidate matches \p incoming by shared picks or by
+		 *         epicenter/time within the configured limits.
+		 */
 		bool matchOrigin(
 			DataModel::Origin *incoming,
+			const EventInformation::PickCache &incomingPicks,
 			DataModel::Origin *candidate,
 			const EventInformation::PickCache &candidatePicks) const;
 
-		//! Decrements the TTL on every cached allocation and drops
-		//! expired entries. Called from handleTimeout(). The caller
-		//! must hold _associationMutex.
+		/**
+		 * @brief Collects the picks referenced by the arrivals of an origin.
+		 * Picks are taken from the object cache and loaded from the database if
+		 * necessary.
+		 * @param origin The origin.
+		 * @param picks The map receiving the picks, keyed by publicID.
+		 */
+		void collectPicks(DataModel::Origin *origin,
+		                  EventInformation::PickCache &picks);
+
+		/**
+		 * @brief Decrements the TTL on every cached allocation and drops expired
+		 *        entries.
+		 * Called from handleTimeout(). The caller must hold _associationMutex.
+		 */
 		void cleanUpAllocatedEventIDs();
 
 
@@ -356,11 +452,14 @@ class EventTool : public Application {
 			DelayReason reason;
 		};
 
-		//! Cache entry tracking an eventID reserved on behalf of a
-		//! secondary instance along with the foreign origin that triggered the
-		//! reservation. When a local origin later matches the foreign
-		//! one, the cached eventID is reused so that the main instance and the
-		//! secondary instance converge on the same identifier.
+		/**
+		 * @brief Cache entry tracking an eventID reserved on behalf of a secondary
+		 *        instance along with the foreign origin that triggered the
+		 *        reservation.
+		 * When a local origin later matches the foreign one, the cached eventID is
+		 * reused so that the main instance and the secondary instance converge on
+		 * the same identifier.
+		 */
 		struct AllocatedEventID {
 			AllocatedEventID(const std::string &id,
 			                 const DataModel::OriginPtr &org,
@@ -402,13 +501,17 @@ class EventTool : public Application {
 		AllocatedEventIDBuffer        _allocatedEventIDs;
 
 #ifdef SCEVENT_WITH_SQLITE3
-		//! Optional persistent backing store for reserved eventIDs, enabled
-		//! via eventIDSync.db. Survives restarts and can hold a much larger
-		//! reservation set than the in-memory buffer above. Only available
-		//! when scevent is built with SQLite3 support
-		//! (SCEVENT_WITH_SQLITE3).
+		/**
+		 * @brief Optional persistent backing store for reserved eventIDs, enabled
+		 *        via eventIDSync.db.
+		 * Survives restarts and can hold a much larger reservation set than the
+		 * in-memory buffer above. Only available when scevent is built with SQLite3
+		 * support (SCEVENT_WITH_SQLITE3).
+		 */
 		AllocationStorePtr            _allocationStore;
-		//! Prune store once every minute.
+		/**
+		 * @brief Prune store once every minute.
+		 */
 		OPT(Core::Time)               _allocationStorePruneTime;
 #endif
 
