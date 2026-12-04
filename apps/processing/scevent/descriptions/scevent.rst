@@ -184,7 +184,7 @@ processing later sees a matching local origin, it picks up the cached ID and cre
 event with that same ID. The two instances therefore converge on the same event ID
 without any explicit coordination between their messaging buses.
 
-.. figure:: media/scevent/scevent_main_secondary_sync.svg
+.. figure:: media/scevent/scevent_main_secondary_sync.*
    :alt: Main and secondary scevent instances exchanging event IDs over the REST API
    :align: center
    :width: 80%
