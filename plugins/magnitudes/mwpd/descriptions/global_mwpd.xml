@@ -12,12 +12,30 @@
 		and Mwpd with the distance, PREM depth and duration corrections.
 		</description>
 		<configuration>
+		</configuration>
+	</plugin>
+	<binding name="Mwpd" module="global">
+		<description>
+		Station parameters of the Mwpd amplitude and magnitude. Configure them
+		in global bindings: an amplitude or magnitude profile named Mwpd. The
+		defaults reproduce Early-est.
+		</description>
+		<configuration>
 			<!-- ============================ Amplitude ===================== -->
-			<extend-struct type="GlobalAmplitudeProfile" match-name="Mwpd">
+			<extend-struct type="GlobalBindingsAmplitudeProfile" match-name="Mwpd">
 				<description>
 				Measurement parameters for the Mwpd amplitude (displacement
 				integral over the source duration T0).
 				</description>
+				<parameter name="signalEnd" type="string" unit="s" default="1200">
+					<description>End of the signal window relative to the P pick. For Mwpd this is the upper cap of the displacement integration and of the T0 search (Early-est MAX_MWPD_DUR). The amplitude is emitted as soon as T0 is resolved, normally well before this time.</description>
+				</parameter>
+				<parameter name="minDist" type="string" unit="deg" default="5">
+					<description>Minimum epicentral distance for computing Mwpd amplitudes.</description>
+				</parameter>
+				<parameter name="maxDist" type="string" unit="deg" default="105">
+					<description>Maximum epicentral distance for computing Mwpd amplitudes.</description>
+				</parameter>
 				<parameter name="highpassCorner" type="double" default="0.005" unit="Hz">
 					<description>BRB-HP high-pass corner for the displacement trace (Early-est filter_hp_bu_co_0_005_n_2). Keep low (~0.005 Hz) to preserve the long-period moment of great events.</description>
 				</parameter>
@@ -37,7 +55,7 @@
 					<description>Butterworth order of the high-frequency band-pass.</description>
 				</parameter>
 				<parameter name="smoothHalfWidth" type="double" default="5.0" unit="s">
-					<description>Boxcar half-width that smooths the squared HF trace into the envelope (SMOOTHING_WINDOW_HALF_WIDTH_T50).</description>
+					<description>Half-width of the boxcar that smooths the squared HF trace into the envelope (SMOOTHING_WINDOW_HALF_WIDTH_T50). As in Early-est the boxcar is causal: it averages the preceding 2 x smoothHalfWidth seconds, so the envelope at the pick, the noise reference of the T0 search, contains only pre-P data.</description>
 				</parameter>
 				<parameter name="minDuration" type="double" default="20.0" unit="s">
 					<description>Earliest the T0 search may terminate (MIN_MWPD_DUR). The upper cap (MAX_MWPD_DUR, default 1200 s) is the standard amplitudes.Mwpd.signalEnd window, not a separate key.</description>
@@ -60,8 +78,14 @@
 			</extend-struct>
 
 			<!-- ============================ Magnitude ===================== -->
-			<extend-struct type="GlobalMagnitudeProfile" match-name="Mwpd">
+			<extend-struct type="GlobalBindingsMagnitudeProfile" match-name="Mwpd">
 				<description>Moment-magnitude parameters and corrections for Mwpd.</description>
+				<parameter name="minDist" type="string" unit="deg" default="5">
+					<description>Minimum epicentral distance for computing Mwpd station magnitudes.</description>
+				</parameter>
+				<parameter name="maxDist" type="string" unit="deg" default="105">
+					<description>Maximum epicentral distance for computing Mwpd station magnitudes.</description>
+				</parameter>
 				<parameter name="density" type="double" default="3400.0" unit="kg/m^3">
 					<description>Density in the Tsuboi moment constant.</description>
 				</parameter>
@@ -80,13 +104,7 @@
 				<parameter name="durationRamp" type="boolean" default="true">
 					<description>Apply the &gt;90 s duration ramp correction that boosts great/slow events (USE_MPWD_CORR).</description>
 				</parameter>
-				<parameter name="multiplier" type="string" default="1.0">
-					<description>Linear station correction a in a*Mwpd+b. Leave 1.0 for none.</description>
-				</parameter>
-				<parameter name="offset" type="string" default="0.0">
-					<description>Constant station correction b in a*Mwpd+b. Leave 0.0 for none.</description>
-				</parameter>
 			</extend-struct>
 		</configuration>
-	</plugin>
+	</binding>
 </seiscomp>

@@ -76,7 +76,7 @@ struct MwpdConfig {
 	double hfFmin          = 1.0;    //!< [Hz] envelope band low edge
 	double hfFmax          = 5.0;    //!< [Hz] envelope band high edge
 	int    hfOrder         = 4;      //!< envelope band-pass order
-	double smoothHalfWidth = 5.0;    //!< [s] envelope boxcar smoothing half-width
+	double smoothHalfWidth = 5.0;    //!< [s] envelope boxcar half-width; the causal window spans 2x this
 
 	// --- T0 source-duration estimation ------------------------------------
 	// The integration / T0-search cap (MAX_MWPD_DUR) is the standard signalEnd

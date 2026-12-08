@@ -36,7 +36,14 @@ class MagnitudeProcessor_Mwpd : public Processing::MagnitudeProcessor {
 		MagnitudeProcessor_Mwpd();
 
 	public:
-		void setDefaults() override {}
+		// Called by MagnitudeProcessor::setup() after it has reset all limits to
+		// unset and before it reads the bindings, so the teleseismic range is the
+		// default and magnitudes.Mwpd.minDist/maxDist still override it.
+		void setDefaults() override {
+			_minimumDistanceDeg = MWPD_DEFAULT_MIN_DIST;
+			_maximumDistanceDeg = MWPD_DEFAULT_MAX_DIST;
+		}
+
 		bool setup(const Processing::Settings &settings) override;
 
 		Status computeMagnitude(double amplitude, const std::string &unit,
@@ -58,8 +65,7 @@ REGISTER_MAGNITUDEPROCESSOR(MagnitudeProcessor_Mwpd, MWPD_TYPE);
 
 MagnitudeProcessor_Mwpd::MagnitudeProcessor_Mwpd()
 : Processing::MagnitudeProcessor(MWPD_TYPE) {
-	_minimumDistanceDeg = MWPD_DEFAULT_MIN_DIST;
-	_maximumDistanceDeg = MWPD_DEFAULT_MAX_DIST;
+	setDefaults();
 }
 
 
@@ -74,7 +80,8 @@ bool MagnitudeProcessor_Mwpd::setup(const Processing::Settings &settings) {
 	}
 
 	SEISCOMP_DEBUG("%s: dist=%.1f-%.1f deg distCorr=%d depthCorr=%d durRamp=%d",
-	               type().c_str(), *_minimumDistanceDeg, *_maximumDistanceDeg,
+	               type().c_str(), _minimumDistanceDeg.value_or(-1.0),
+	               _maximumDistanceDeg.value_or(-1.0),
 	               _cfg.useDistanceCorr, _cfg.useDepthCorr, _cfg.useDurationRamp);
 	return true;
 }
@@ -130,10 +137,13 @@ MagnitudeProcessor_Mwpd::computeMagnitude(
 		}
 	}
 
-	// Moment scaling, Early-est calculate_corrected_Mwpd_Mag (USE_MPWD_CORR):
-	// DURATION-gated ramp -- only for T0 > 90 s (great/slow events), ramped
-	// linearly 90->110 s, then add (raw - 7.2) * 0.45. (Early-est's pure
-	// magnitude-gated form, eq 5a, is USE_MOMENT_CORR and is disabled there.)
+	// Moment scaling of Lomax & Michelini (2009) eq. 5a in magnitude form,
+	// (raw - 7.2) * 0.45 (exponent 0.45, cut-off Mw 7.2). The paper applies it
+	// to interplate-thrust/tsunami events; Early-est's
+	// calculate_corrected_Mwpd_Mag (USE_MPWD_CORR) gates it by DURATION
+	// instead -- only for T0 > 90 s (great/slow events), ramped linearly
+	// 90->110 s. (Early-est's moment-gated variant, USE_MOMENT_CORR, is
+	// disabled there.)
 	if ( _cfg.useDurationRamp && duration > _cfg.durRampLow ) {
 		double ramp = (duration - _cfg.durRampLow)
 		              / (_cfg.durRampHigh - _cfg.durRampLow);

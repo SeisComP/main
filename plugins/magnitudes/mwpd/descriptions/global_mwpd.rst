@@ -42,9 +42,13 @@ moment-scaling term for great/slow events:
              + r\,(M_{wpd}^{\mathrm{raw}} - 7.2)\cdot 0.45 ,
    \qquad r = \mathrm{clip}\!\left(\tfrac{T_0-90}{110-90},\,0,\,1\right).
 
-The duration ramp :math:`r` engages only for :math:`T_0 > 90` s (the moment
-scaling for large interplate-thrust / tsunamigenic events, eq. 5a in Lomax &
-Michelini 2009).
+The last term is the moment scaling of Lomax & Michelini (2009, eq. 5a),
+:math:`M_0 = \hat M_0 (\hat M_0 / M_0^{\mathrm{cut}})^{0.45}` with
+:math:`M_0^{\mathrm{cut}}` equivalent to :math:`M_w\approx 7.2`, written in
+magnitude units. The paper applies it to interplate-thrust and tsunami
+earthquakes, which cannot be identified in real time; as in Early-est, the
+plugin instead applies it through the duration ramp :math:`r`, i.e. only to
+events with :math:`T_0 > 90` s (great and slow events), fully from 110 s.
 
 Amplitude
 =========
@@ -58,9 +62,17 @@ For each *P* pick on the vertical broad-band, the amplitude processor:
 #. single-integrates to displacement and accumulates the running double
    integral into positive/negative lobes;
 #. estimates the **apparent source duration** :math:`T_0` from the
-   high-frequency envelope: the velocity is band-passed 1--5 Hz, squared and
-   boxcar-smoothed, and :math:`T_0` is derived from the times at which this
-   envelope last drops below 90/80/50/20 % of its peak;
+   high-frequency envelope: the raw trace is band-passed 1--5 Hz (Butterworth,
+   order 4), squared and smoothed with a causal 10 s boxcar (the mean of the
+   preceding 10 s), and :math:`T_0` is derived from the times at which this
+   envelope last drops below 90/80/50/20 % of its peak (eq. B1 of Lomax &
+   Michelini 2009). The search ends once the envelope falls below 3 times its
+   value at the pick (which, the boxcar being causal, is the pre-*P* noise
+   level) or below 2.5 % of its peak, but not before 20 s after *P*. Only
+   ratios of the envelope are used, so it needs no gain correction. The filter
+   and smoother follow Early-est; the 2009 paper used a Gaussian filter
+   centred at 1 Hz and a 10 s triangle. The band requires a sampling rate
+   above 10 Hz;
 #. integrates over :math:`\min(T_0,\ t_S-t_P,\ \mathtt{signalEnd})` --- the
    :math:`S\!-\!P` cap (from a travel-time table) keeps the integral free of
    *S* and surface-wave energy.
@@ -81,88 +93,175 @@ The magnitude processor reads the displacement integral (``nm*s``) and
    C_M = 4\pi\,\rho\,V_p^{3}\,F_p \cdot \tfrac{10000}{90}\cdot 1000
        \approx 4.68\times10^{21}
 
-(Tsuboi constant; :math:`\rho=3400`, :math:`V_p=7900`, :math:`F_p=2`). Since
-:math:`M_{wpd}` is already a moment magnitude, no further :math:`M_w` conversion
-is applied (SeisComP's per-station ``estimateMw`` step is the identity here);
-the network magnitude is a robust (median / trimmed-mean) average of the station
-:math:`M_{wpd}` values.
+(Tsuboi constant; :math:`\rho=3400`, :math:`V_p=7900`, :math:`F_p=2`). The
+network magnitude is the average of the station :math:`M_{wpd}` values
+configured in :ref:`scmag` (``magnitudes.average``; by default the mean for
+fewer than 4 stations, otherwise the 25 % trimmed mean).
+
+:math:`M_{wpd}` is itself a moment magnitude, calibrated against reference
+:math:`M_w` (see below), so the plugin defines no :math:`M_w` conversion and
+:ref:`scmag` creates no :math:`M_w(M_{wpd})` magnitude by default. As for any
+magnitude type, one can be added with the piecewise-linear table
+``magnitudes.Mwpd.MwMapping`` in the module configuration; it maps the
+network :math:`M_{wpd}`, not the station values.
 
 Calibration
 ===========
 
-The implementation was validated against GCMT moment magnitudes for 972 events
+The implementation was validated against GCMT moment magnitudes for 1175 events
 (:math:`M_w` 6.0--8.8, 2015--2026), processed through this algorithm with
-broad-band stations from global networks. :math:`M_{wpd}` tracks
-:math:`M_w^{\mathrm{CMT}}` along the 1:1 line with **no saturation** and no
-significant depth dependence.
+broad-band stations from global networks (median 30 stations per event).
+:math:`M_{wpd}` shows **no saturation**: from :math:`M_w` 7.0 upwards it tracks
+:math:`M_w^{\mathrm{CMT}}` along the 1:1 line (mean difference +0.01,
+:math:`\sigma = 0.15`, 142 events), in line with Lomax & Michelini (2009),
+which reports :math:`M_{wpd}` matching :math:`M_w^{\mathrm{CMT}}` within
+:math:`\pm 0.2`.
 
-.. figure:: mwpd_calibration.png
+.. figure:: media/mwpd_calibration.png
    :width: 16cm
    :align: center
 
-   :math:`M_{wpd}` (this plugin) versus GCMT :math:`M_w` for 972 events,
-   coloured by source depth. Overall slope 1.02, mean difference +0.05,
-   :math:`\sigma = 0.15`, correlation r = 0.95.
+   :math:`M_{wpd}` (this plugin) versus GCMT :math:`M_w` for 1175 events,
+   coloured by source depth. Over all events: mean difference +0.15,
+   :math:`\sigma = 0.16`, correlation r = 0.94.
 
-Mean difference :math:`M_{wpd} - M_w^{\mathrm{CMT}}` by magnitude band:
+Mean difference :math:`M_{wpd} - M_w^{\mathrm{CMT}}` by magnitude band, with
+the median number of stations and the median :math:`T_0`:
 
-=============  ======  =====  ====
-:math:`M_w`    mean    sigma  N
-=============  ======  =====  ====
-6.0 -- 7.0     +0.07   0.14   831
-7.0 -- 7.5     -0.05   0.13    94
-7.5 -- 8.0     -0.04   0.20    40
-8.0 -- 9.5     -0.09   0.16     7
-=============  ======  =====  ====
+=============  ======  =====  ====  ========  ===========
+:math:`M_w`    mean    sigma  N     stations  :math:`T_0`
+=============  ======  =====  ====  ========  ===========
+6.0 -- 6.5     +0.20   0.13   781   27        21 s
+6.5 -- 7.0     +0.07   0.15   252   33        26 s
+7.0 -- 7.5     +0.01   0.13    95   37        30 s
+7.5 -- 8.0      0.00   0.21    40   39        58 s
+8.0 -- 9.5     -0.05   0.14     7   41        82 s
+=============  ======  =====  ====  ========  ===========
 
 and by source depth:
 
-================  ======  =====  ====
-depth (km)        mean    sigma  N
-================  ======  =====  ====
-0 -- 70           +0.07   0.16   702
-70 -- 300         -0.02   0.13   175
-300 -- 800        +0.01   0.10    95
-================  ======  =====  ====
+================  ======  =====  ====  ======================  ===========================
+depth (km)        mean    sigma  N     mean, :math:`M_w` < 7   mean, :math:`M_w` :math:`\ge` 7
+================  ======  =====  ====  ======================  ===========================
+0 -- 70           +0.18   0.16   875   +0.20                   +0.01
+70 -- 300         +0.08   0.13   198   +0.09                   -0.01
+300 -- 800        +0.06   0.10   102   +0.08                   -0.03
+================  ======  =====  ====  ======================  ===========================
 
-These results are consistent with operational Early-est (slope ~1.01,
-:math:`\pm 0.13`) and with Lomax & Michelini (2009), which reports
-:math:`M_{wpd}` matching :math:`M_w^{\mathrm{CMT}}` within :math:`\pm 0.2`.
+Below :math:`M_w` 7.0, :math:`M_{wpd}` is biased high, most strongly for
+shallow :math:`M_w` 6.0--6.5 events. This follows from the Early-est design
+that the plugin reproduces: the displacement is integrated over the raw
+:math:`T_0`, which includes the delay of the causal 10 s smoothing of the HF
+envelope (Early-est removes this delay only from the :math:`T_0` it displays).
+For short sources the smoothing therefore dominates the integration window,
+and the median :math:`T_0` of :math:`M_w` 6.0--6.5 events is about 20 s. This
+is consistent with Early-est not reporting :math:`M_{wpd}` below about 7.0
+(see `Preferred magnitude`_).
 
-A small residual bias remains at the low-magnitude end (mean
-:math:`M_{wpd}-M_w^{\mathrm{CMT}}\approx +0.07` for :math:`M_w` 6.0--7.0, within
-the :math:`\sigma\approx 0.14` scatter). Because :math:`M_{wpd}` is reported as
-a moment magnitude, no correction is applied by default, but any residual trend
-can be flattened per network without code changes using the standard
-:ref:`scmag` mechanisms: a linear station correction
-:math:`M_{wpd}' = a\,M_{wpd} + b` via ``magnitudes.Mwpd.multiplier`` /
-``magnitudes.Mwpd.offset``, or a piecewise-linear proxy mapping
-:math:`M_w(M_{wpd})` via ``magnitudes.Mwpd.MwMapping`` (as used for other
-:math:`M_w` proxies). Operators should derive these from a regression against
-their own reference magnitudes.
+Because :math:`M_{wpd}` is reported as a moment magnitude, no correction is
+applied by default. If :math:`M_{wpd}` is used below :math:`M_w` 7.0, the bias
+can be removed without code changes using the standard SeisComP mechanisms:
+a linear station correction :math:`M_{wpd}' = a\,M_{wpd} + b` via
+``magnitudes.Mwpd.multiplier`` / ``magnitudes.Mwpd.offset`` in the global
+bindings (per station, optionally per region), or a separate
+:math:`M_w(M_{wpd})` magnitude via ``magnitudes.Mwpd.MwMapping`` (see above).
+Operators should derive these from a regression against their own reference
+magnitudes.
 
-Early-est itself is deliberately conservative with :math:`M_{wpd}` at smaller
-magnitudes: it is not reported/alerted below :math:`M_{wpd}\approx 7.0`
-(``alert.mwpd_min``, default 6.95) and is only set as the event's preferred
-magnitude once :math:`M_{wpd}\gtrsim 8.0` (``preferred.min_value.mwpd``; A.
-Lomax, pers. comm., 2026, suggests this could be lowered to approximately
-7.5). SeisComP's own preferred-magnitude selection (:ref:`scevent`) is a
-static per-type priority list rather than a value-gated threshold, so
-operators wanting equivalent behaviour should configure the :math:`M_{wpd}`
-priority accordingly: treat it with caution below :math:`M_w\approx 7` and
-avoid letting it override other magnitude types unless the event is
-confirmed large.
+Preferred magnitude
+===================
+
+Early-est is deliberately conservative with :math:`M_{wpd}` at smaller
+magnitudes: it does not report or alert it below :math:`M_{wpd}\approx 7.0`
+and only makes it the event's preferred magnitude from
+:math:`M_{wpd}\gtrsim 8.0` (A. Lomax, pers. comm., 2026, suggests this could
+be lowered to approximately 7.5). These are settings of Early-est
+(``alert.mwpd_min``, ``preferred.min_value.mwpd``), not SeisComP parameters.
+
+In SeisComP, :ref:`scevent` selects the preferred magnitude. It treats every
+magnitude type whose name starts with "Mw" as a moment magnitude, so
+:math:`M_{wpd}` itself is handled like :math:`M_{wp}` and :math:`M_w(m_B)`:
+
+* it is a candidate only if ``Mwpd`` is listed in
+  ``eventAssociation.magTypes`` (it is not by default), apart from the
+  last-resort choice made when ``eventAssociation.enableFallbackMagnitude``
+  is set and no listed magnitude qualifies;
+* it needs at least ``eventAssociation.minMwCount`` station magnitudes
+  (default 8);
+* with fewer than ``eventAssociation.mbOverMwCount`` station magnitudes
+  (default 30), the average of :math:`M_{wpd}` and :math:`m_b` must reach
+  ``eventAssociation.mbOverMwValue`` (default 6.0), and :math:`M_{wpd}` needs
+  at least half as many stations as :math:`m_b`;
+* once eligible, a moment magnitude is preferred over all other types.
+
+``mbOverMwValue`` is the closest equivalent to Early-est's
+``preferred.min_value.mwpd``, but it applies to all moment-magnitude types.
+Neither scamp nor scmag can make the computation of :math:`M_{wpd}` depend on
+the value of another magnitude.
+
+A threshold on :math:`M_{wpd}` itself can be set with ``MwMapping``, which is
+interpolated but never extrapolated: with, for example,
+
+.. code-block:: properties
+
+   magnitudes.Mwpd.MwMapping = 7.0:7.0, 10:10
+
+in :file:`global.cfg`, :ref:`scmag` creates :math:`M_w(M_{wpd})` only when the
+network :math:`M_{wpd}` is 7.0 or larger; :math:`M_{wpd}` itself is computed as
+usual. List ``Mw(Mwpd)`` instead of ``Mwpd`` in ``eventAssociation.magTypes``
+to use it. If later station magnitudes of the same origin bring
+:math:`M_{wpd}` back below the threshold, the :math:`M_w(M_{wpd})` already
+created keeps its last value.
 
 Configuration
 =============
 
-Add ``mwpd`` to the ``plugins`` parameter and enable the ``Mwpd`` amplitude and
-magnitude in :ref:`scamp` / :ref:`scmag` (or :ref:`scolv`). The defaults
-reproduce Early-est; the most important amplitude parameter is
-``amplitudes.Mwpd.highpassCorner`` (0.005 Hz --- keep low). See the binding
-parameter descriptions for the full list. Because :math:`M_{wpd}` integrates
-over the source duration, it requires a long post-*P* window (up to
-``signalEnd``), so the final value has higher latency than :math:`M_{wp}`.
+Add ``mwpd`` to the ``plugins`` parameter and add ``Mwpd`` to the
+``amplitudes`` of :ref:`scamp` and the ``magnitudes`` of :ref:`scmag` (and of
+:ref:`scolv` for interactive use).
+
+All Mwpd parameters are **global binding** parameters: set them in an
+amplitude or magnitude profile named ``Mwpd`` of the global bindings, not in
+:file:`global.cfg`, where they are ignored. The defaults reproduce Early-est;
+the most important amplitude parameter is ``amplitudes.Mwpd.highpassCorner``
+(0.005 Hz --- keep low). The default distance range is 5--105° for both the
+amplitude and the magnitude; ``amplitudes.Mwpd.minDist``/``maxDist`` and
+``magnitudes.Mwpd.minDist``/``maxDist`` override it.
+
+To measure :math:`M_{wpd}` only on selected broad-band stations, set
+``amplitudes.Mwpd.enable = false`` in the default global binding profile and
+``true`` in a profile assigned to those stations. :ref:`scamp` measures on the
+channel of the pick unless ``amptool.streamFromBindings`` is set, in which case
+it uses the location and channel configured in the global bindings
+(``detecLocid``, ``detecStream``). The channel needs a sampling
+rate above 10 Hz (for the 1--5 Hz envelope band); otherwise the amplitude fails
+with status *invalid sampling frequency*.
+
+The plugin sets its own time windows and quality gate, which take precedence
+over the generic amplitude binding parameters ``noiseBegin``, ``noiseEnd``,
+``signalBegin`` and ``minSNR``: the noise window is
+:math:`[-(\mathtt{analysisPreP}+30), -\mathtt{analysisPreP}]` s and the signal
+window starts at the pick, without an SNR threshold (the :math:`T_0` search has
+its own signal-to-noise termination). ``signalEnd`` (default 1200 s) caps the
+integration and the :math:`T_0` search.
+
+Because :math:`M_{wpd}` integrates over the source duration, it requires a
+long post-*P* window (up to ``signalEnd``), so the final value has higher
+latency than :math:`M_{wp}`. The amplitude is emitted as soon as :math:`T_0`
+is resolved; a station is only given up once the whole window up to
+``signalEnd`` has been processed. The status then tells why (shown, e.g., in
+:ref:`scolv` as *error (N)*):
+
+=====  =================================================================
+Error  Meaning
+=====  =================================================================
+10     not enough data around the pick
+11     :math:`T_0` not resolved: the envelope did not fall below 20 % of
+       its peak before the :math:`T_0` search ended
+12     the displacement integral over :math:`T_0` is not positive
+13     the integration window is shorter than one sample
+=====  =================================================================
+
 For faster tsunami early warning, Lomax & Michelini (2013) describe
 :math:`M_{wpd}\mathrm{(RT)}`, a real-time variant that uses a smaller minimum
 station distance and avoids some of the duration estimation and re-scaling;
