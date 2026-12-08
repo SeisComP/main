@@ -3,14 +3,26 @@
  *                                                                         *
  * Amplitude processor. From the raw vertical window it reproduces two     *
  * Early-est streams:                                                      *
- *   1. BRB-HP displacement: counts/gain -> velocity, high-passed at       *
- *      MWPD_GAIN_FREQUENCY, single-integrated to displacement; the running *
- *      double integral is accumulated into separate positive- and         *
- *      negative-displacement lobes (int_int_sum_pos/neg).                  *
- *   2. HF envelope: raw band-passed 1-5 Hz, squared, boxcar-smoothed; its  *
+ *   1. BRB-HP displacement: counts/gain -> velocity, Butterworth high-    *
+ *      passed at highpassCorner (0.005 Hz), single-integrated to          *
+ *      displacement; the running double integral is accumulated into     *
+ *      separate positive- and negative-displacement lobes                 *
+ *      (int_int_sum_pos/neg).                                             *
+ *   2. HF envelope: raw band-passed 1-5 Hz, squared, causal-boxcar-       *
+ *      smoothed (10 s trailing window, as Early-est); its                 *
  *      peak/level (90/80/50/20 %) crossings give the source duration T0.   *
  * The emitted amplitude is the displacement integral at T0 (nm*s); T0 is   *
  * carried as the amplitude "period".                                       *
+ *                                                                         *
+ * Failure status values (shown e.g. in scolv as "error (N)"), set only    *
+ * once the full signalEnd window has been processed:                      *
+ *   Error 10  not enough data around the pick                             *
+ *   Error 11  T0 not resolved: HF envelope not below 20 % of peak before  *
+ *             the T0 search ended                                         *
+ *   Error 12  displacement integral over T0 is not positive               *
+ *   Error 13  integration window shorter than one sample                  *
+ * A sampling rate with hfFmax >= Nyquist fails at once with status        *
+ * InvalidSamplingFreq (value = sampling rate).                            *
  *                                                                         *
  * Ports timedomain_processing.c (mwpd + T0 loops) and                     *
  * timedomain_processing_data.c (calculate_Raw_Mwpd_Mag, calculate_duration).*
@@ -29,6 +41,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <cstdio>
 #include <vector>
 
 #include "mwpd.h"
@@ -44,8 +57,22 @@ namespace Mwpd {
 
 namespace {
 
-// Centred boxcar smoothing (half-width in samples), matching the T50 envelope
-// smoothing. Edges shrink the window to the available samples.
+// Values of the terminal Error status (see the file header). They are distinct
+// from the base class codes (1-3, 541-544) so that a failure can be traced to
+// its cause.
+enum FailureCode {
+	FailNoData       = 10,
+	FailT0Unresolved = 11,
+	FailNoIntegral   = 12,
+	FailNoWindow     = 13
+};
+
+// Causal boxcar smoothing of the T50 envelope, as Early-est's
+// applyBoxcarSmoothing() with memory (timedomain_processes.c): each output is
+// the mean of the samples [i - 2*halfWidth, i], i.e. it uses only data up to
+// the current sample. This matters for the T0 noise reference, the envelope at
+// the pick, which must contain only pre-P data. At the start of the buffer the
+// window shrinks to the available samples.
 void boxcarSmooth(std::vector<double> &x, int halfWidth) {
 	if ( halfWidth < 1 || x.size() < 2 ) {
 		return;
@@ -60,9 +87,8 @@ void boxcarSmooth(std::vector<double> &x, int halfWidth) {
 
 	std::vector<double> out(n);
 	for ( int i = 0; i < n; ++i ) {
-		int a = std::max(0, i - halfWidth);
-		int b = std::min(n - 1, i + halfWidth);
-		out[i] = (pre[b + 1] - pre[a]) / (b - a + 1);
+		const int a = std::max(0, i - 2 * halfWidth);
+		out[i] = (pre[i + 1] - pre[a]) / (i - a + 1);
 	}
 	x.swap(out);
 }
@@ -119,6 +145,10 @@ class AmplitudeProcessor_Mwpd : public Processing::AmplitudeProcessor {
 		void applyConfig();
 		//! Theoretical S-P time [s] at the current source/receiver, or -1.
 		double computeSPSeconds() const;
+		//! Gives up on this station when the full window has been processed
+		//! (sets the terminal Error status @p code and logs @p reason);
+		//! otherwise just keeps waiting for more data. Always returns false.
+		bool fail(bool windowFull, FailureCode code, const char *reason);
 
 	private:
 		MwpdConfig _cfg;
@@ -237,6 +267,26 @@ double AmplitudeProcessor_Mwpd::computeSPSeconds() const {
 }
 
 
+bool AmplitudeProcessor_Mwpd::fail(bool windowFull, FailureCode code,
+                                   const char *reason) {
+	if ( !windowFull ) {
+		// More data may still resolve it: stay InProgress.
+		return false;
+	}
+
+	// The whole window has been seen, so this is final. A terminal status set
+	// here is kept by the base class, which otherwise reports a generic
+	// "Error (3)" without telling why.
+	SEISCOMP_DEBUG("%s.%s.%s: Mwpd failed (error %d): %s",
+	               _environment.networkCode.c_str(),
+	               _environment.stationCode.c_str(),
+	               _environment.locationCode.c_str(),
+	               static_cast<int>(code), reason);
+	setStatus(Error, static_cast<double>(code));
+	return false;
+}
+
+
 const DoubleArray *AmplitudeProcessor_Mwpd::processedData(Component comp) const {
 	return comp == targetComponent() ? &_processedData : nullptr;
 }
@@ -258,6 +308,19 @@ bool AmplitudeProcessor_Mwpd::computeAmplitude(
 	}
 	const double deltaTime = 1.0 / fsamp;
 
+	// The T0 envelope band must lie below the Nyquist frequency, otherwise the
+	// band-pass is meaningless (e.g. 1-5 Hz on a 1 or 10 sps channel).
+	if ( _cfg.hfFmax >= 0.5 * fsamp ) {
+		SEISCOMP_WARNING("%s.%s.%s: Mwpd needs a sampling rate above %.1f Hz "
+		                 "for the %.1f-%.1f Hz T0 envelope band, got %.2f Hz",
+		                 _environment.networkCode.c_str(),
+		                 _environment.stationCode.c_str(),
+		                 _environment.locationCode.c_str(),
+		                 2.0 * _cfg.hfFmax, _cfg.hfFmin, _cfg.hfFmax, fsamp);
+		setStatus(InvalidSamplingFreq, fsamp);
+		return false;
+	}
+
 	const double gain = std::fabs(_streamConfig[targetComponent()].gain);
 	if ( gain == 0.0 ) {
 		setStatus(MissingGain, 1);
@@ -268,11 +331,18 @@ bool AmplitudeProcessor_Mwpd::computeAmplitude(
 	const int iPick  = static_cast<int>(i1);           // signalStart = pick
 	const int preP   = static_cast<int>(_cfg.analysisPreP * fsamp + 0.5);
 	const int iStart = iPick - preP;                   // integration start
+
+	// Data available after the pick, and whether the whole window up to
+	// signalEnd has arrived. Until it has, every failure below only means
+	// "keep waiting"; once it has, a failure is final (see fail()).
+	const double availDur = (n - iPick) * deltaTime;
+	const bool windowFull = availDur >= _maxDur - 1.0;
+
 	if ( iStart < 0 || n > static_cast<int>(data.size()) || n - iPick < 16 ) {
 		// Not enough data past the pick yet. With incremental updates this is a
 		// "keep waiting" state, NOT an error: leave the status InProgress so the
 		// base keeps feeding. (A terminal status here would kill the processor.)
-		return false;
+		return fail(windowFull, FailNoData, "not enough data around the pick");
 	}
 
 	const double *raw = static_cast<const double *>(data.data());
@@ -318,6 +388,8 @@ bool AmplitudeProcessor_Mwpd::computeAmplitude(
 	double durRaw;          // source-duration estimate [s] (used for the ramp)
 	bool   t0Terminated = false; // T0 search hit a termination criterion (final)
 	double peakRelSec  = -1.0;   // time of the envelope peak after P (debug)
+	double snStopSec   = -1.0;   // time after P the S/N/peak-ratio test stopped the search
+	double peakToNoise = -1.0;   // envelope peak / noise reference (diagnostics)
 
 	if ( _cfg.fixedDuration ) {
 		durRaw = _cfg.fixedDurationVal;
@@ -333,7 +405,8 @@ bool AmplitudeProcessor_Mwpd::computeAmplitude(
 		for ( int i = 0; i < n; ++i ) {
 			env[i] *= env[i];                  // square
 		}
-		const int smoothHW = static_cast<int>(_cfg.smoothHalfWidth * fsamp + 0.5);
+		// Half-width in samples as Early-est: 1 + round(halfWidth / dt).
+		const int smoothHW = 1 + static_cast<int>(_cfg.smoothHalfWidth * fsamp + 0.5);
 		boxcarSmooth(env, smoothHW);
 		// NOTE: env stays as the squared (power) envelope -- Early-est's
 		// data_float_t50 is squared-then-smoothed and is NOT square-rooted; the
@@ -407,6 +480,7 @@ bool AmplitudeProcessor_Mwpd::computeAmplitude(
 				     ( amp / ampNoise < _cfg.snT0End ||
 				       amp / ampPeak  < _cfg.peakRatioT0End ) ) {
 					t0Terminated = true;
+					snStopSec = rel * deltaTime;
 					break;
 				}
 			}
@@ -421,6 +495,7 @@ bool AmplitudeProcessor_Mwpd::computeAmplitude(
 		}
 
 		peakRelSec = idxPeak * deltaTime;
+		peakToNoise = ampPeak / ampNoise;
 	}
 
 	// =====================================================================
@@ -431,12 +506,24 @@ bool AmplitudeProcessor_Mwpd::computeAmplitude(
 	// updates we only finalize once T0 is stable -- its search terminated
 	// (t0Terminated) or the full window has streamed -- otherwise the value would
 	// be locked on a transient early T0. Until then, keep waiting (InProgress);
-	// if T0 never resolves by window end the base drops the station (MWPD_INVALID).
+	// if T0 never resolves by window end the station is dropped (MWPD_INVALID).
 	if ( durRaw <= 0.0 ) {
-		return false;                       // T0 not resolved yet -> wait
+		char reason[256];
+		if ( snStopSec >= 0.0 ) {
+			snprintf(reason, sizeof(reason),
+			         "T0 not resolved: the T0 search stopped at %.1f s after P "
+			         "on its S/N or peak-ratio test before the HF envelope fell "
+			         "below 20 %% of its peak (peak at %.1f s, peak/noise %.2f)",
+			         snStopSec, peakRelSec, peakToNoise);
+		}
+		else {
+			snprintf(reason, sizeof(reason),
+			         "T0 not resolved: the HF envelope never fell below 20 %% "
+			         "of its peak (peak at %.1f s, peak/noise %.2f)",
+			         peakRelSec, peakToNoise);
+		}
+		return fail(windowFull, FailT0Unresolved, reason);
 	}
-	const double availDur = (n - iPick) * deltaTime;
-	const bool windowFull = availDur >= _maxDur - 1.0;
 	if ( !t0Terminated && !windowFull ) {
 		return false;                       // T0 still provisional -> wait
 	}
@@ -458,12 +545,14 @@ bool AmplitudeProcessor_Mwpd::computeAmplitude(
 		idxDur = nAcc - 1;
 	}
 	if ( idxDur < 1 ) {
-		return false;
+		return fail(windowFull, FailNoWindow,
+		            "integration window shorter than one sample");
 	}
 
 	double amplitudeIntegral = std::max(intPos[idxDur], intNeg[idxDur]);  // [m*s]
 	if ( amplitudeIntegral <= 0.0 ) {
-		return false;
+		return fail(windowFull, FailNoIntegral,
+		            "displacement integral over T0 is not positive");
 	}
 
 	// Emit the integral in nm*s (as Mwp emits nm); carry the source-duration T0
