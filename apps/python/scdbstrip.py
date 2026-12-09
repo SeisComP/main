@@ -195,7 +195,9 @@ class PostgresDB(QueryInterface):
     def getTables(self):
         tmp_tables = []
         if not self._database.beginQuery(
-            "SELECT table_name FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema NOT IN ('pg_catalog', 'information_schema');"
+            "SELECT table_name FROM information_schema.tables WHERE "
+            "table_type = 'BASE TABLE' AND table_schema "
+            "NOT IN ('pg_catalog', 'information_schema');"
         ):
             return tmp_tables
 
@@ -325,11 +327,13 @@ class DBCleaner(seiscomp.client.Application):
         self._stripQC = True
         self._keepModes = []  # Array with modes to keep
         self._keepStatus = []  # Array with status to keep
-
+        self._qctables = ["waveformquality", "outage", "qclog"]
         self._steps = 0
         self._currentStep = 0
         self._keepEvents = []
 
+        self._query = None
+        
         self._timer = seiscomp.utils.StopWatch()
 
     def createCommandLineDescription(self):
@@ -341,14 +345,14 @@ class DBCleaner(seiscomp.client.Application):
             self.commandline().addOption(
                 "Mode",
                 "clean-unused",
-                "Remove all unreachable objects " "when in checkmode. Default: off.",
+                "Remove all unreachable objects when in checkmode. Default: off.",
             )
 
             self.commandline().addGroup("Objects")
             self.commandline().addOption(
                 "Objects",
                 "ep-only,E",
-                "Delete only event parameters. Combining with " "'qc-only' is invalid.",
+                "Delete only event parameters. Combining with 'qc-only' is invalid.",
             )
             self.commandline().addStringOption(
                 "Objects",
@@ -647,6 +651,9 @@ Remove all waveform QC paramters older than 30 days but do not effect event para
             f"update tmp_object set used=1 where _oid in (select _oid from {table})"
         )
 
+    def checkQcTable(self, table):
+        self.runCommand(f"select count(*) from {table}")
+
     def check(self):
         try:
             if self._datetime is None:
@@ -660,13 +667,35 @@ Remove all waveform QC paramters older than 30 days but do not effect event para
                 if self._minutesToKeep:
                     timeSpan += seiscomp.core.TimeSpan(self._minutesToKeep * 60)
 
-                # All times are given in localtime
-                timestamp = seiscomp.core.Time.LocalTime() - timeSpan
+                # All times are given in GMT (UTC)
+                timestamp = seiscomp.core.Time.UTC() - timeSpan
             else:
                 timestamp = self._datetime
 
+            def timeRangeSelection(what):
+                if self._daterange:
+                    if self._invertMode:
+                        formatstr = "( %s < '%s' or %s >= '%s' )"
+                    else:
+                        formatstr = "( %s >= '%s' and %s < '%s' )"
+                    return formatstr % (
+                        what,
+                        self._daterange[0].toString("%Y-%m-%d %H:%M:%S"),
+                        what,
+                        self._daterange[1].toString("%Y-%m-%d %H:%M:%S"),
+                    )
+
+                if timestamp:
+                    if self._invertMode:
+                        formatstr = "%s >= '%s'"
+                    else:
+                        formatstr = "%s < '%s'"
+                    return formatstr % (what, timestamp.toString("%Y-%m-%d %H:%M:%S"))
+
+                return None
+
             output.write(
-                f"[INFO] Check objects older than {timestamp.toString('%Y-%m-%d %H:%M:%S')}\n"
+                f"[INFO] Check {timeRangeSelection('objects')} - time in UTC\n"
             )
 
             tables = self._query.getTables()
@@ -685,8 +714,31 @@ Remove all waveform QC paramters older than 30 days but do not effect event para
                 tables.remove("Meta")
             if "meta" in tables:
                 tables.remove("meta")
+            if "Reading" in tables:
+                tables.remove("Reading")
+            if "reading" in tables:
+                tables.remove("reading")
+
+            if self._stripEP:
+                for tab in self._qctables:
+                    tables.remove(tab)
+            elif self._stripQC:
+                tables = self._qctables
 
             self._steps = len(tables) + 1
+
+            # Skip generation temporary Object table when only
+            # --check without clean-unused enabled.
+            if not self.commandline().hasOption("clean-unused"):
+                for table in tables:
+                    self.beginMessage(f"Check table {table}")
+                    count = self.runQuery(
+                        f"select count(*) from {table} where "
+                        + timeRangeSelection("_last_modified")
+                    )[0]
+                    total = self.globalCount(f"{table}")
+                    self.endMessage(f"{count}/{total}")
+                return True
 
             if self.commandline().hasOption("clean-unused"):
                 self._steps = self._steps + 1
@@ -710,6 +762,7 @@ Remove all waveform QC paramters older than 30 days but do not effect event para
 
             for table in tables:
                 self.beginMessage(f"Check table {table}")
+                print(f"Found {total} object from {table}")
                 self.checkTable(table)
                 self.endMessage(self.usedCount("tmp_object"))
 
@@ -792,19 +845,39 @@ Remove all waveform QC paramters older than 30 days but do not effect event para
 
             # treat QC entries
             if self._stripQC:
-                self.beginMessage("Deleting waveform quality parameters")
-                if not self.runCommand(
-                    self._query.deleteObjectQuery("Object", "WaveformQuality")
-                    + " and "
-                    + timeRangeSelection(f"WaveformQuality.{self.cnvCol('end')}")
-                ):
-                    return False
-                if not self.runCommand(
-                    "delete from WaveformQuality where "
-                    + timeRangeSelection(f"WaveformQuality.{self.cnvCol('end')}")
-                ):
-                    return False
-                self.endMessage()
+                for QCtable in ["WaveformQuality", "QCLog", "Outage"]:
+
+                    count = self.runQuery(
+                        f"select count(*) from Object, {QCtable} where "
+                        f"Object._oid={QCtable}._oid"
+                        + " and "
+                        + timeRangeSelection("_last_modified")
+                    )[0]
+
+                    self.beginMessage(f"Deleting ({count}) Object parameters")
+                    if not self.runCommand(
+                        self._query.deleteObjectQuery("Object", QCtable)
+                        + " and "
+                        + timeRangeSelection("_last_modified")
+                    ):
+                        return False
+                    self.endMessage()
+
+                    total = self.globalCount(f"{QCtable}")
+                    count = self.runQuery(
+                        f"select count(*) from {QCtable} where "
+                        + timeRangeSelection("_last_modified")
+                    )[0]
+
+                    self.beginMessage(
+                        f"Deleting ({count}/{total}) {QCtable} parameters"
+                    )
+                    if not self.runCommand(
+                        f"delete from {QCtable} where "
+                        + timeRangeSelection("_last_modified")
+                    ):
+                        return False
+                    self.endMessage()
 
             if not self._stripEP:
                 return True
@@ -1340,10 +1413,16 @@ Remove all waveform QC paramters older than 30 days but do not effect event para
         )
 
     def deleteObjects(self, *v):
+        count = int(
+            self.runQuery(
+                self._query.childQuery("count", "Object", *v) + " and used=0"
+            )[0]
+        )
         self.runCommand(self._query.deleteJournalQuery("PublicObject", *v))
         self.runCommand(self._query.deleteObjectQuery(*v))
         self.runCommand(self._query.deleteObjectQuery("PublicObject", *v[1:]))
         self.runCommand(self._query.deleteObjectQuery("Object", *v[1:]))
+        seiscomp.logging.debug(f"{count} objects deleted")
 
     def deleteUnusedObjects(self, *v):
         self.runCommand(
