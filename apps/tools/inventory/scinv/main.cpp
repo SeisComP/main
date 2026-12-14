@@ -1289,7 +1289,7 @@ class InventoryManager : public Client::Application,
 				}
 			}
 
-			typedef pair<Core::Time, string> Item;
+			typedef pair<OPT(Core::Time), string> Item;
 			typedef map<string, Item> DescMap;
 			DescMap descs;
 
@@ -1298,18 +1298,19 @@ class InventoryManager : public Client::Application,
 				for ( size_t s = 0; s < net->stationCount(); ++s ) {
 					DataModel::Station *sta = net->station(s);
 					string id = net->code() + "_" + sta->code();
-					Core::Time endTime;
+					OPT(Core::Time) endTime;
 
 					try { endTime = sta->end(); }
 					catch ( ... ) {}
 
-					DescMap::iterator it = descs.find(id);
-					if ( it == descs.end() )
+					auto it = descs.find(id);
+					if ( it == descs.end() ) {
 						descs[id] = Item(endTime, sta->description());
+					}
 					else {
-						if ( (it->second.first.valid() && it->second.first < endTime) ||
-						     !endTime.valid() )
+						if ( !endTime || (it->second.first && *it->second.first < *endTime) ) {
 							it->second.second = sta->description();
+						}
 					}
 				}
 			}

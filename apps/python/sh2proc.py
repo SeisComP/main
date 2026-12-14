@@ -885,10 +885,6 @@ Read Seismic Handler data from stdin. Provide inventory and configuration in XML
             seiscomp.logging.warning(
                 "could not add origin, missing longitude parameter"
             )
-        elif not origin.time().value().valid():
-            seiscomp.logging.warning(
-                "could not add origin, missing origin time parameter"
-            )
         else:
             if magnitudeMB is not None:
                 origin.add(magnitudeMB)

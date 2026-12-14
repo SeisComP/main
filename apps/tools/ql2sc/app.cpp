@@ -1056,7 +1056,9 @@ bool App::dispatchResponse(QLClient *client, const IO::QuakeLink::Response *msg)
 			}
 
 			sendNotifiers(notifiers);
-			client->setLastUpdate(msg->timestamp);
+			if ( msg->timestamp ) {
+				client->setLastUpdate(*msg->timestamp);
+			}
 			writeLastUpdates();
 			return true;
 		}
@@ -1067,7 +1069,9 @@ bool App::dispatchResponse(QLClient *client, const IO::QuakeLink::Response *msg)
 				applyNotifier(n.get());
 			}
 		}
-		client->setLastUpdate(msg->timestamp);
+		if ( msg->timestamp ) {
+			client->setLastUpdate(*msg->timestamp);
+		}
 		writeLastUpdates();
 		return true;
 	}

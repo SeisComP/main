@@ -597,7 +597,7 @@ def checkFilePrint(fileName, streamDict):
 
         if stream in streamDict:
             streamStart, streamEnd, streamNRec, streamNSamp = streamDict[stream][:4]
-            if recStart.valid() and recStart.iso() < streamStart:
+            if recStart.iso() < streamStart:
                 # update start time
                 streamDict.update(
                     {
@@ -610,7 +610,7 @@ def checkFilePrint(fileName, streamDict):
                         )
                     }
                 )
-            if recEnd.valid() and recEnd.iso() > streamEnd:
+            if recEnd.iso() > streamEnd:
                 # update end time
                 streamDict.update(
                     {
@@ -1324,7 +1324,7 @@ def main():
                     streamEnd = streamDict[stream][1]
                     streamNRec = streamDict[stream][2]
                     streamNSamp = streamDict[stream][3]
-                    if recStart.valid() and recStart.iso() < streamStart:
+                    if recStart.iso() < streamStart:
                         # update start time
                         streamDict.update(
                             {
@@ -1337,7 +1337,7 @@ def main():
                                 )
                             }
                         )
-                    if recEnd.valid() and recEnd.iso() > streamEnd:
+                    if recEnd.iso() > streamEnd:
                         # update end time
                         streamDict.update(
                             {
@@ -1493,7 +1493,7 @@ def main():
                         streamStart, streamEnd, streamNRec, streamNSamp = streamDict[
                             stream
                         ][:4]
-                        if recStart.valid() and recStart.iso() < streamStart:
+                        if recStart.iso() < streamStart:
                             # update start time
                             streamDict.update(
                                 {
@@ -1506,7 +1506,7 @@ def main():
                                     )
                                 }
                             )
-                        if recEnd.valid() and recEnd.iso() > streamEnd:
+                        if recEnd.iso() > streamEnd:
                             # update end time
                             streamDict.update(
                                 {
