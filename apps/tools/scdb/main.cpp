@@ -21,6 +21,8 @@
 #include <seiscomp/messaging/messages/database.h>
 #include <seiscomp/utils/timer.h>
 
+#include <functional>
+
 
 using namespace std;
 using namespace Seiscomp;
@@ -263,16 +265,44 @@ class ObjectCounter : protected DataModel::Visitor {
 };
 
 
-class ObjectWriter : public DataModel::DatabaseObjectWriter {
+// Writes or removes an object tree like DataModel::DatabaseObjectWriter but
+// runs every database operation through a store function which can reconnect
+// and retry after a lost connection.
+class ObjectWriter : protected DataModel::Visitor {
 	// ----------------------------------------------------------------------
 	//  Xstruction
 	// ----------------------------------------------------------------------
 	public:
+		using Operation = function<bool()>;
+		// Runs an operation and returns its result, see DBTool::store.
+		using StoreFunction = function<bool(const char *, DataModel::Object *,
+		                                    const string &, const Operation &)>;
+		// Returns true if writing should stop, e.g. on shutdown.
+		using StopFunction = function<bool()>;
+
 		ObjectWriter(DataModel::DatabaseArchive& archive, bool addToDatabase,
-		             unsigned int total, unsigned int totalProgress)
-		: DataModel::DatabaseObjectWriter(archive, addToDatabase)
+		             unsigned int total, unsigned int totalProgress,
+		             StoreFunction store, StopFunction stop)
+		: DataModel::Visitor(addToDatabase ? TM_TOPDOWN : TM_BOTTOMUP)
+		, _archive(archive), _addObjects(addToDatabase)
+		, _store(std::move(store)), _stop(std::move(stop))
 		, _total(total), _totalProgress(totalProgress)
 		, _lastStep(0), _failure(0) {}
+
+
+	// ----------------------------------------------------------------------
+	//  Public interface
+	// ----------------------------------------------------------------------
+	public:
+		bool operator()(DataModel::Object *object) {
+			_count = 0;
+			_errors = 0;
+			object->accept(this);
+			return _errors == 0;
+		}
+
+		unsigned int count() const { return _count; }
+		unsigned int errors() const { return _errors; }
 
 
 	// ----------------------------------------------------------------------
@@ -280,7 +310,7 @@ class ObjectWriter : public DataModel::DatabaseObjectWriter {
 	// ----------------------------------------------------------------------
 	protected:
 		bool visit(DataModel::PublicObject* publicObject) override {
-			bool result = DataModel::DatabaseObjectWriter::visit(publicObject);
+			bool result = write(publicObject);
 			if ( !result )
 				_failure += ObjectCounter(publicObject).count()-1;
 
@@ -290,8 +320,34 @@ class ObjectWriter : public DataModel::DatabaseObjectWriter {
 		}
 
 		void visit(DataModel::Object* object) override {
-			DataModel::DatabaseObjectWriter::visit(object);
+			write(object);
 			updateProgress();
+		}
+
+		bool write(DataModel::Object *object) {
+			++_count;
+
+			if ( _stop() ) {
+				++_errors;
+				return false;
+			}
+
+			// The parent is only used for logging. The archive takes the
+			// parent of the object as DatabaseObjectWriter does.
+			auto *parent = DataModel::PublicObject::Cast(object->parent());
+			const string parentID = parent ? parent->publicID() : string();
+
+			bool result = _store(_addObjects ? "add" : "remove", object,
+			                     parentID, [this, object]() {
+				return _addObjects ? _archive.insert(object)
+				                   : _archive.remove(object);
+			});
+
+			if ( !result ) {
+				++_errors;
+			}
+
+			return result;
 		}
 
 		void updateProgress() {
@@ -304,10 +360,16 @@ class ObjectWriter : public DataModel::DatabaseObjectWriter {
 		}
 
 	private:
-		unsigned int _total;
-		unsigned int _totalProgress;
-		unsigned int _lastStep;
-		unsigned int _failure;
+		DataModel::DatabaseArchive &_archive;
+		bool                        _addObjects;
+		StoreFunction               _store;
+		StopFunction                _stop;
+		unsigned int                _count{0};
+		unsigned int                _errors{0};
+		unsigned int                _total;
+		unsigned int                _totalProgress;
+		unsigned int                _lastStep;
+		unsigned int                _failure;
 };
 
 
@@ -679,7 +741,15 @@ class DBTool : public Seiscomp::Client::Application {
 						return false;
 					}
 
-					ObjectWriter writer(*query(), !_remove, ObjectCounter(doc.get()).count(), 78);
+					ObjectWriter writer(
+						*query(), !_remove, ObjectCounter(doc.get()).count(), 78,
+						[this](const char *operation, DataModel::Object *object,
+						       const string &parentID,
+						       const ObjectWriter::Operation &op) {
+							return store(operation, object, parentID, op);
+						},
+						[this]() { return isExitRequested(); }
+					);
 
 					cout << "Time needed to parse XML: " << timer.elapsed() << endl;
 					cout << "Document object type: " << doc->className() << endl;
