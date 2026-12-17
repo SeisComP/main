@@ -16,6 +16,7 @@
 
 #include <seiscomp/logging/log.h>
 #include <seiscomp/client/application.h>
+#include <seiscomp/core/system.h>
 #include <seiscomp/io/archive/xmlarchive.h>
 #include <seiscomp/messaging/messages/database.h>
 #include <seiscomp/utils/timer.h>
@@ -26,6 +27,32 @@ using namespace Seiscomp;
 using namespace Seiscomp::Core;
 using namespace Seiscomp::Client;
 using namespace Seiscomp::IO;
+
+
+namespace {
+
+
+// Returns the database URI with the password replaced by asterisks for
+// logging.
+string maskedURI(const string &uri) {
+	auto start = uri.find("://");
+	start = (start == string::npos) ? 0 : start + 3;
+
+	auto at = uri.find('@', start);
+	if ( at == string::npos ) {
+		return uri;
+	}
+
+	auto colon = uri.find(':', start);
+	if ( (colon == string::npos) || (colon > at) ) {
+		return uri;
+	}
+
+	return uri.substr(0, colon + 1) + "****" + uri.substr(at);
+}
+
+
+}
 
 
 
@@ -381,6 +408,13 @@ class DBTool : public Seiscomp::Client::Application {
 				SEISCOMP_DEBUG("Database check...ok");
 
 				setDatabase(db.get());
+				// The base class reconnects the database after a lost
+				// messaging connection using the database URI. Make that the
+				// output database and not the one configured with
+				// 'database' or -d. The database parameters reported in
+				// service responses were taken from the configured URI
+				// already and are not changed by this.
+				setDatabaseURI(_databaseWriteConnection);
 			}
 			else if ( commandline().hasOption("input") || !_clearObjects.empty() ) {
 				return Application::initDatabase();
@@ -496,7 +530,9 @@ class DBTool : public Seiscomp::Client::Application {
 				if ( _dbAllObjects ) {
 					DataModel::Object* object = DataModel::Object::Cast(*it);
 					if ( object ) {
-						writer(object);
+						store("write", object, string(), [&]() {
+							return writer(object);
+						});
 						continue;
 					}
 				}
@@ -507,22 +543,106 @@ class DBTool : public Seiscomp::Client::Application {
 					if ( po )
 						SEISCOMP_DEBUG("%s %s", notifier->operation().toString(), po->publicID().data());
 
+					auto *object = notifier->object();
+					const auto &parentID = notifier->parentID();
+
 					switch ( notifier->operation() ) {
 						case DataModel::OP_ADD:
-							writer(notifier->object(), notifier->parentID());
-							//dbArchive->write(notifier->object(), notifier->parentID());
+							store("add", object, parentID, [&]() {
+								return writer(object, parentID);
+							});
 							break;
 						case DataModel::OP_REMOVE:
-							query()->remove(notifier->object(), notifier->parentID());
+							store("remove", object, parentID, [&]() {
+								return query()->remove(object, parentID);
+							});
 							break;
 						case DataModel::OP_UPDATE:
-							query()->update(notifier->object(), notifier->parentID());
+							store("update", object, parentID, [&]() {
+								return query()->update(object, parentID);
+							});
 							break;
 						default:
 							break;
 					}
 				}
 			}
+		}
+
+		// Runs a database operation. If it fails because the database
+		// connection was lost, reconnects and runs it again until it
+		// succeeds or the application is asked to exit. Any other failure is
+		// logged and the object is skipped as it would fail again.
+		template <typename Operation>
+		bool store(const char *operation, DataModel::Object *object,
+		           const string &parentID, Operation &&op) {
+			while ( true ) {
+				if ( op() ) {
+					return true;
+				}
+
+				auto *db = query()->driver();
+				if ( db && !db->isConnected() ) {
+					if ( reconnectDatabase() ) {
+						continue;
+					}
+
+					logFailure(operation, object, parentID,
+					           "database connection lost and not restored "
+					           "before shutdown");
+					return false;
+				}
+
+				logFailure(operation, object, parentID,
+				           "database operation failed, see previous errors");
+				return false;
+			}
+		}
+
+		void logFailure(const char *operation, DataModel::Object *object,
+		                const string &parentID, const char *reason) {
+			auto *po = DataModel::PublicObject::Cast(object);
+			SEISCOMP_ERROR("Failed to %s %s '%s' (parent '%s'): %s, object "
+			               "is not stored", operation, object->className(),
+			               po ? po->publicID().c_str() : "",
+			               parentID.c_str(), reason);
+		}
+
+		// Reconnects to the database. Blocks until the connection is
+		// restored or the application is asked to exit.
+		bool reconnectDatabase() {
+			if ( isExitRequested() ) {
+				return false;
+			}
+
+			auto *db = query()->driver();
+			const auto uri = maskedURI(databaseURI());
+
+			SEISCOMP_ERROR("Lost connection to database %s, trying to "
+			               "reconnect", uri.c_str());
+
+			// Close the handle first. connect() on an existing MySQL handle
+			// may ping and reconnect with default parameters instead of the
+			// given URI.
+			db->disconnect();
+
+			bool first = true;
+			while ( !isExitRequested() ) {
+				if ( db->connect(databaseURI().c_str()) ) {
+					SEISCOMP_INFO("Reconnected to database %s", uri.c_str());
+					return true;
+				}
+
+				if ( first ) {
+					first = false;
+					SEISCOMP_ERROR("Reconnecting to database %s failed, trying "
+					               "again every 2 seconds", uri.c_str());
+				}
+
+				Core::sleep(2);
+			}
+
+			return false;
 		}
 
 		bool importDatabase(std::string filename) {
@@ -577,6 +697,13 @@ class DBTool : public Seiscomp::Client::Application {
 					if ( writer.errors() > 0 ) {
 						_returnCode = 1;
 					}
+				}
+
+				if ( isExitRequested() ) {
+					SEISCOMP_ERROR("Import of '%s' interrupted, remaining objects "
+					               "are not stored", filename.c_str());
+					ar.close();
+					return false;
 				}
 
 				ar >> NEXT_OBJECT(obj);
